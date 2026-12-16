@@ -357,6 +357,7 @@ public partial class Shell : Control
             (IsMaximized() ? Ic.WinRestore : Ic.WinMax, "win:max", () => MaximizeRequested?.Invoke()),
             (Ic.WinClose, "win:close", () => CloseRequested?.Invoke()),
         };
+        PaintUpdatePill(g);
         float bw = 62, x = LW - bw * 3;
         foreach (var b in btns)
         {

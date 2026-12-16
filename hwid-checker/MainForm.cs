@@ -59,6 +59,11 @@ public class MainForm : Form
         shell.ClipboardCopied = ScheduleClipboardClear;
 
         shell.AuthCompleted = () => _ = StartMonitoring();
+        shell.UpdateCheckRequested = () => _ = Updater.CheckAsync(state.Settings.AutoUpdate);
+        shell.UpdateDownloadRequested = () => _ = Updater.DownloadAsync();
+        shell.UpdateRestartRequested = RestartToUpdate;
+        Updater.Changed += () => { try { if (IsHandleCreated) BeginInvoke(OnUpdateChanged); } catch { } };
+        updateTimer.Tick += (_, _) => { if (state.Settings.AutoUpdate) _ = Updater.CheckAsync(true); };
         shell.SignedOut = () => { };
 
         if (qc) { Qc.Apply(shell); }
@@ -104,11 +109,47 @@ public class MainForm : Form
     readonly System.Windows.Forms.Timer lockTimer = new() { Interval = 15000 };
     bool started;
 
+    readonly System.Windows.Forms.Timer updateTimer = new() { Interval = 6 * 60 * 60 * 1000 };
+    UpdateState lastUpdateState;
+
+    void OnUpdateChanged()
+    {
+        if (Updater.State == UpdateState.Ready && lastUpdateState != UpdateState.Ready && !Visible && tray != null && state.Settings.Notifications)
+            tray.ShowBalloonTip(5000, $"{AppInfo.Name} {Updater.LatestVersion} is ready", "It installs the next time HWID Checker starts.", ToolTipIcon.Info);
+        lastUpdateState = Updater.State;
+        shell.Invalidate();
+    }
+
+    void RestartToUpdate()
+    {
+        SaveWindow();
+        if (Updater.ApplyAndRestart(state.Settings.MinimizeToTray && !Visible ? "--minimized" : ""))
+        {
+            if (tray != null) tray.Visible = false;
+            Environment.Exit(0);
+        }
+        else shell.Confirm("Update not installed", Updater.Error ?? "The update couldn't be installed.", "OK", null);
+    }
+
     /// <summary>Starts scanning once someone is signed in (first time only; later sign-ins just resume the UI).</summary>
     async Task StartMonitoring()
     {
         if (started) return;
         started = true;
+        // one-time patch notes after an update; first install just records the version
+        var seen = state.Settings.LastSeenVersion;
+        if (seen != AppInfo.Version)
+        {
+            state.Settings.LastSeenVersion = AppInfo.Version;
+            Store.SaveSettings(state.Settings);
+            if (seen != null) shell.ShowWhatsNew();
+        }
+        if (!Updater.Enabled) Updater.State = UpdateState.Disabled;
+        else if (state.Settings.AutoUpdate)
+        {
+            updateTimer.Start();
+            _ = Task.Delay(8000).ContinueWith(_ => BeginInvoke(() => _ = Updater.CheckAsync(true)));
+        }
         ApplyTimer();
         if (state.Settings.ScanOnLaunch || state.Baseline == null) await Scan();
         else { state.Current = state.Baseline.Items.Select(b => new HwItem(b.C, b.G, b.N, b.V)).ToList(); state.ComputeDiff(); shell.Invalidate(); }
@@ -127,6 +168,7 @@ public class MainForm : Form
         if (state.Persist) Store.SaveHistory(state.Prune());
         if (Qc.Active) { ApplyTheme(); shell.ApplyTheme(); shell.Invalidate(); return; }
         ApplyTimer();
+        updateTimer.Enabled = state.Settings.AutoUpdate && Updater.Enabled && started;
         ApplyTheme();
         shell.ApplyTheme();
         ApplyDarkFrame();

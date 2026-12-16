@@ -12,6 +12,8 @@ public static class AppInfo
     public const string Developer = "Ron Lenser Digital";
     /// <summary>Where "Report a bug" / "Request a feature" go (https:// or mailto:). Those rows are hidden while empty.</summary>
     public const string SupportUrl = "";
+    /// <summary>GitHub "owner/repo" whose Releases deliver updates (public repo). Empty disables updates.</summary>
+    public const string UpdateRepo = "ronlenserdigital/hwid-checker";
 
     static readonly Assembly Asm = typeof(AppInfo).Assembly;
     public static string Version
@@ -26,6 +28,14 @@ public static class AppInfo
 
     public static readonly (string version, string date, string[] notes)[] ReleaseNotes =
     {
+        ("1.1.0", "December 2026", new[]
+        {
+            "Automatic updates: HWID Checker checks for new versions, downloads them in the background and installs them when you restart.",
+            "Every update is verified with a SHA-256 checksum before it's installed; anything that doesn't match is discarded.",
+            "Patch notes are shown before you update and once after an update.",
+            "Settings › General › Updates: check now, automatic downloads and the current version.",
+            "Developer attribution in About and in the file properties.",
+        }),
         ("1.0.0", "December 2026", new[]
         {
             "Refined brand identity: new two-tone logo and Windows application icon.",

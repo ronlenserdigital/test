@@ -110,6 +110,24 @@ public partial class Shell
         ToggleRow("Minimize to system tray", "set:tray", st.MinimizeToTray, v => st.MinimizeToTray = v, "Minimising hides the window; monitoring keeps running.");
         ToggleRow("Scan on launch", "set:launch", st.ScanOnLaunch, v => st.ScanOnLaunch = v);
         ToggleRow("Remember window size and position", "set:window", st.RememberWindow, v => st.RememberWindow = v);
+        {
+            float cy = Row($"Updates · version {AppInfo.Version}", UpdateStatusText());
+            var r = Right(cy, 190);
+            switch (Updater.State)
+            {
+                case UpdateState.Available:
+                case UpdateState.Ready:
+                    SmallButton(g, r, "set:upd", Updater.State == UpdateState.Ready ? "Restart to update" : "View update", ShowUpdateDialog); break;
+                case UpdateState.Disabled:
+                    break;
+                default:
+                    SmallButton(g, r, "set:upd", Updater.State is UpdateState.Checking or UpdateState.Downloading ? "Checking…" : "Check now",
+                        () => { if (Updater.State is not (UpdateState.Checking or UpdateState.Downloading)) UpdateCheckRequested?.Invoke(); });
+                    break;
+            }
+        }
+        ToggleRow("Download updates automatically", "set:autoupd", st.AutoUpdate, v => st.AutoUpdate = v,
+            "Updates are verified, then installed the next time HWID Checker starts.");
 
         // ---------------- Monitoring
         y += 30;

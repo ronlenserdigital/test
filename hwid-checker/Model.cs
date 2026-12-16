@@ -85,6 +85,9 @@ public class AppSettings
     public bool WindowMaximized { get; set; }
     // monitoring
     public bool Notifications { get; set; } = true;
+    // updates
+    public bool AutoUpdate { get; set; } = true;          // check + download automatically
+    public string LastSeenVersion { get; set; }           // for the one-time "What's new" after an update
     // appearance
     public string Theme { get; set; } = "dark";          // dark | light | system
     public string Density { get; set; } = "comfortable"; // comfortable | compact
