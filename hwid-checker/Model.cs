@@ -73,10 +73,13 @@ public class AppSettings
     public int HistoryDays { get; set; } = 30;      // 0 = forever
     public string ExportFormat { get; set; } = "txt"; // txt | csv | json
     public bool MaskExports { get; set; } = true;
+    public int AutoLockMinutes { get; set; } = 15;   // 0 = never
 
     public static readonly int[] Intervals = { 2, 5, 10, 30, 60 };
     public static readonly int[] HistoryOptions = { 7, 30, 90, 365, 0 };
     public static readonly string[] Formats = { "txt", "csv", "json" };
+    public static readonly int[] AutoLockOptions = { 0, 5, 15, 30, 60 };
+    public static string AutoLockLabel(int m) => m == 0 ? "Never" : m == 60 ? "1 hour" : $"{m} minutes";
 
     public static string IntervalShort(int s) => s < 60 ? $"Every {s}s" : $"Every {s / 60}m";
     public static string IntervalLong(int s) => s < 60 ? $"{s} seconds" : s == 60 ? "1 minute" : $"{s / 60} minutes";

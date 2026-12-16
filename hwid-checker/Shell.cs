@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace HwidChecker;
 
-public enum Page { Identifiers, ChangeLog, Settings }
+public enum Page { Identifiers, ChangeLog, Settings, Auth }
 
 /// <summary>
 /// One double-buffered, custom-rendered surface for the whole window. Everything is laid out in reference
@@ -92,6 +92,7 @@ public partial class Shell : Control
         }
         Place(idSearch, idSearchRect, Page == Page.Identifiers);
         Place(logSearch, logSearchRect, Page == Page.ChangeLog);
+        PositionAuthInputs();
     }
 
     // ---- per page scroll ----
@@ -103,8 +104,11 @@ public partial class Shell : Control
     float X0 => 313;
     float X1 => LW - 19;
 
+    public bool RequireAuth = true;
+
     public void Navigate(Page p, string component = null)
     {
+        if (RequireAuth && Auth.Current == null && p != Page.Auth) return;
         Page = p;
         if (component != null && component != Component) { Component = component; scroll[Page.Identifiers] = 0; }
         popup = null;
@@ -138,9 +142,13 @@ public partial class Shell : Control
             case Page.Identifiers: PaintIdentifiers(g); break;
             case Page.ChangeLog: PaintLog(g); break;
             case Page.Settings: PaintSettings(g); break;
+            case Page.Auth: PaintAuth(g); break;
         }
-        PaintStatusBar(g);
-        PaintSidebar(g);
+        if (Page != Page.Auth)
+        {
+            PaintStatusBar(g);
+            PaintSidebar(g);
+        }
         PaintTitleBar(g);
         PaintPopup(g);
         PaintTip(g);
@@ -369,6 +377,7 @@ public partial class Shell : Control
     {
         base.OnMouseMove(e);
         mouse = new PointF(e.X / Z, e.Y / Z);
+        LastActivity = DateTime.Now;
         if (dragging != null) { dragging(mouse); return; }
         var h = HitAt(mouse);
         var id = h?.Id;
@@ -428,6 +437,7 @@ public partial class Shell : Control
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         base.OnMouseWheel(e);
+        LastActivity = DateTime.Now;
         if (popup != null) return;
         ScrollBy(-e.Delta / 120f * 70);
     }
@@ -468,6 +478,8 @@ public partial class Shell : Control
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        LastActivity = DateTime.Now;
+        if (Page == Page.Auth) return base.ProcessCmdKey(ref msg, keyData);
         if (keyData == (Keys.Control | Keys.K) || keyData == (Keys.Control | Keys.F))
         {
             if (Page == Page.Identifiers) ShowInput(idSearch);

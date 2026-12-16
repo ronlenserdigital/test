@@ -22,7 +22,8 @@ public class MainForm : Form
         StartPosition = FormStartPosition.Manual;
 
         bool qc = Qc.Load(state);
-        if (!qc) state.Load();
+        if (!qc) { state.Load(); Auth.Load(); }
+        else Auth.Persist = false;
 
         shell = new Shell(state) { Dock = DockStyle.Fill };
         Controls.Add(shell);
@@ -47,20 +48,45 @@ public class MainForm : Form
         shell.BaselineRequested = SaveBaseline;
         shell.ClearHistoryRequested = ClearHistory;
 
+        shell.AuthCompleted = () => _ = StartMonitoring();
+        shell.SignedOut = () => { };
+
         if (qc) { Qc.Apply(shell); }
+        else if (!Auth.TryRestoreSession())
+            shell.ShowAuth(Auth.Users.Count == 0 ? AuthMode.Signup : AuthMode.Login);
 
         timer.Tick += async (_, _) => await Scan();
+        // auto-lock: back to the sign-in screen after the chosen idle time (monitoring keeps running)
+        lockTimer.Tick += (_, _) =>
+        {
+            var m = state.Settings.AutoLockMinutes;
+            if (Qc.Active || m <= 0 || Auth.Current == null || shell.Page == Page.Auth) return;
+            if (DateTime.Now - shell.LastActivity > TimeSpan.FromMinutes(m)) shell.Lock();
+        };
+        lockTimer.Start();
         Shown += async (_, _) =>
         {
             ApplyDarkFrame();
             ActiveControl = shell;
             if (qc) return;
-            ApplyTimer();
-            if (state.Settings.ScanOnLaunch || state.Baseline == null) await Scan();
-            else { state.Current = state.Baseline.Items.Select(b => new HwItem(b.C, b.G, b.N, b.V)).ToList(); state.ComputeDiff(); shell.Invalidate(); }
+            if (shell.Page == Page.Auth) shell.FocusAuth();
+            if (Auth.Current != null) await StartMonitoring();
         };
         DpiChanged += (_, e) => { shell.Z = e.DeviceDpiNew / 96f * fit; shell.Invalidate(); };
         Resize += (_, _) => shell.Invalidate();
+    }
+
+    readonly System.Windows.Forms.Timer lockTimer = new() { Interval = 15000 };
+    bool started;
+
+    /// <summary>Starts scanning once someone is signed in (first time only; later sign-ins just resume the UI).</summary>
+    async Task StartMonitoring()
+    {
+        if (started) return;
+        started = true;
+        ApplyTimer();
+        if (state.Settings.ScanOnLaunch || state.Baseline == null) await Scan();
+        else { state.Current = state.Baseline.Items.Select(b => new HwItem(b.C, b.G, b.N, b.V)).ToList(); state.ComputeDiff(); shell.Invalidate(); }
     }
 
     void ApplyTimer()
@@ -217,6 +243,8 @@ static class Qc
     {
 #if DEBUG
         var page = Environment.GetEnvironmentVariable("HWID_QC_PAGE") ?? snap.Page ?? "All";
+        Auth.Current = new UserAccount { Username = "preview" };
+        if (page.StartsWith("auth-")) { shell.ShowAuth(Enum.Parse<AuthMode>(page[5..], true)); return; }
         if (page == "log") shell.Navigate(Page.ChangeLog);
         else if (page == "settings") shell.Navigate(Page.Settings);
         else shell.Navigate(Page.Identifiers, page);

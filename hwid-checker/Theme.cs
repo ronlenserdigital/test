@@ -48,6 +48,7 @@ public static class T
     public static readonly Color GreenBg = C(0x13241b);
     public static readonly Color GreenBorder = C(0x3f7d5a);
     public static readonly Color Blue = C(0x4a8ef7);
+    public static readonly Color Danger = C(0xf26d6d);
 
     // table
     public static readonly Color TableHeader = C(0x20232b);
