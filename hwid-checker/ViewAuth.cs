@@ -122,7 +122,7 @@ public partial class Shell
                 break;
             case AuthMode.Change:
                 Page = Page.Settings; Invalidate();
-                Toast("Password changed — other remembered sessions signed out");
+                Toast("Password changed. You'll need the new password on other devices.");
                 break;
             case AuthMode.NewRecovery:
                 recoveryCode = code;
@@ -140,7 +140,7 @@ public partial class Shell
         {
             foreach (var t in authInputs.Values) t.Visible = false;
             Page = Page.Settings; Focus(); Invalidate();
-            Toast("New recovery code saved — the old one no longer works");
+            Toast("New recovery code saved. The old one no longer works.");
             return;
         }
         CompleteAuth();
@@ -280,7 +280,7 @@ public partial class Shell
             AuthMode.Forgot => authBusy ? "Resetting…" : "Reset password",
             AuthMode.Change => authBusy ? "Updating…" : "Update password",
             AuthMode.NewRecovery => authBusy ? "Generating…" : "Generate new code",
-            _ => "I've saved it — continue"
+            _ => "I saved it, continue"
         };
         var br = new RectangleF(x, y, w, 50);
         D.Fill(g, br, authBusy ? D.Mix(T.Primary, T.Main, 0.35f) : D.Mix(T.Primary, T.PrimaryHover, H("a:submit")), 8);

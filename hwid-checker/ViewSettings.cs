@@ -75,7 +75,7 @@ public partial class Shell
             float cy = y + 33;
             Icons.Draw(g, Ic.User, x0 + 40, cy, 26, T.Icon, 1.7f);
             D.Text(g, u?.Username ?? "Not signed in", T.F(19f, FontStyle.Bold), T.Text, x0 + 66, cy - 11);
-            D.Text(g, u == null ? "" : "Local account" + (u.Created > DateTime.MinValue ? $" · created {u.Created.ToString("MMM d, yyyy", Inv)}" : "") + (u.LastLogin.HasValue ? $" · last sign-in {u.LastLogin.Value.ToString("MMM d, h:mm tt", Inv)}" : ""), T.F(16f), T.Muted, x0 + 66, cy + 12, x1 - x0 - 300);
+            D.Text(g, u == null ? "" : "Local account" + (u.Created > DateTime.MinValue ? $" · created {u.Created.ToString("MMM d, yyyy", Inv)}" : "") + (u.LastLogin.HasValue ? $" · last signed in {u.LastLogin.Value.ToString("MMM d, h:mm tt", Inv)}" : ""), T.F(16f), T.Muted, x0 + 66, cy + 12, x1 - x0 - 300);
             SmallButton(g, Right(cy, 120), "set:signout", "Sign out", () =>
                 Confirm("Sign out?", "You'll need your password to open HWID Checker again. Monitoring continues in the background.", "Sign out", () =>
                 {
@@ -88,7 +88,7 @@ public partial class Shell
             float cy = Row("Password");
             SmallButton(g, Right(cy, 190), "set:changepw", "Change password", () => ShowAuth(AuthMode.Change));
         }
-        ToggleRow("Remember sign-in on this PC", "set:remember", Auth.IsRemembered, v => { if (v) Auth.Remember(); else Auth.Forget(); },
+        ToggleRow("Keep me signed in on this PC", "set:remember", Auth.IsRemembered, v => { if (v) Auth.Remember(); else Auth.Forget(); },
             "Encrypted for your Windows user. Turn off to sign in at every launch.");
         {
             float cy = Row("Lock automatically when idle");
@@ -106,7 +106,7 @@ public partial class Shell
         // ---------------- General
         y += 30;
         Section(Ic.Sliders, "General");
-        ToggleRow("Launch with Windows", "set:startup", st.LaunchWithWindows, v => st.LaunchWithWindows = v, "Starts at sign-in, minimised. Uses a scheduled task because the app needs administrator rights.");
+        ToggleRow("Launch with Windows", "set:startup", st.LaunchWithWindows, v => st.LaunchWithWindows = v, "Opens when you sign in to Windows and starts in the background.");
         ToggleRow("Minimize to system tray", "set:tray", st.MinimizeToTray, v => st.MinimizeToTray = v, "Minimising hides the window; monitoring keeps running.");
         ToggleRow("Scan on launch", "set:launch", st.ScanOnLaunch, v => st.ScanOnLaunch = v);
         ToggleRow("Remember window size and position", "set:window", st.RememberWindow, v => st.RememberWindow = v);

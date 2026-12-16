@@ -255,7 +255,7 @@ public partial class Shell
 
     static string LogText(List<HistoryEvent> ev, bool mask)
     {
-        var sb = new StringBuilder("HWID Checker — change log\r\n\r\n");
+        var sb = new StringBuilder("HWID Checker change log\r\n\r\n");
         foreach (var e in ev)
         {
             sb.Append($"{e.Time:yyyy-MM-dd HH:mm:ss}  {e.Type,-15} {e.Component,-12} {e.Details}\r\n");

@@ -248,7 +248,7 @@ public class MainForm : Form
         if (!state.Settings.Notifications || changes.Count == 0 || tray == null) return;
         var first = changes[0];
         var title = changes.Count == 1 ? $"Hardware identifier {first.Type.ToLowerInvariant()}" : $"{changes.Count} hardware identifiers changed";
-        var body = changes.Count == 1 ? $"{first.Component} · {first.Group} · {first.Name}" : string.Join(", ", changes.Select(c => c.Component).Distinct()) + " — open HWID Checker for details.";
+        var body = changes.Count == 1 ? $"{first.Component} · {first.Group} · {first.Name}" : string.Join(", ", changes.Select(c => c.Component).Distinct()) + ". Open HWID Checker for details.";
         tray.ShowBalloonTip(5000, title, body, ToolTipIcon.Warning);
     }
 

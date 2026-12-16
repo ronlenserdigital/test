@@ -12,7 +12,7 @@ public partial class Shell
         UpdateState.UpToDate => "Up to date" + (Updater.LastCheck.HasValue ? $" · checked {FmtTime(Updater.LastCheck.Value)}" : ""),
         UpdateState.Available => $"Version {Updater.LatestVersion} is available",
         UpdateState.Downloading => $"Downloading version {Updater.LatestVersion}… {Updater.Percent}%",
-        UpdateState.Ready => $"Version {Updater.LatestVersion} is ready — restart to install",
+        UpdateState.Ready => $"Version {Updater.LatestVersion} is ready. Restart to install.",
         UpdateState.Error => Updater.Error ?? "Update check failed",
         _ => "Not checked yet",
     };

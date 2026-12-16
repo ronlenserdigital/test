@@ -10,36 +10,39 @@ public partial class Shell
     static readonly (string q, string a)[] Faq =
     {
         ("What is a baseline?",
-         "A baseline is a saved snapshot of your hardware identifiers. Each scan compares your current values with that snapshot."),
+         "A baseline is a saved snapshot of your hardware IDs. Every scan compares your PC to that snapshot, so you can see if anything changed."),
         ("What do New, Changed and Removed mean?",
-         "Changed — the identifier is in the baseline but its value is different now. The differing characters are highlighted.\n" +
-         "New — the identifier wasn't in the baseline, for example a newly connected drive or network adapter.\n" +
-         "Removed — the identifier was in the baseline but is no longer reported."),
+         "Changed: this ID was in your snapshot, but its value is different now. The part that changed is highlighted.\n" +
+         "New: this ID wasn't in your snapshot. This usually happens when you plug in a new drive or network adapter.\n" +
+         "Removed: this ID was in your snapshot, but your PC doesn't report it anymore."),
         ("Why is an identifier unavailable?",
-         "Not every PC exposes every value. Manufacturers often leave fields such as chassis or product serials blank, virtual machines hide some of them, " +
-         "and TPM details need administrator rights. Unavailable values are still compared, so a value that suddenly appears is flagged."),
+         "Some PCs don't share every ID. Many manufacturers leave some serial numbers blank, and virtual machines hide a few of them. This is normal. " +
+         "If a blank ID suddenly gets a value, HWID Checker will let you know."),
         ("How do I share a report safely?",
-         "Use Export (Ctrl+E) with “Mask identifiers in exports” turned on in Settings › Privacy. Masked reports show only the last four characters of each value.\n" +
-         "For support requests, copy the diagnostic summary below — it never includes identifiers or personal information."),
+         "Go to Settings, then Privacy, and turn on Mask identifiers in exports. Then click Export. Your report will only show the last four characters of each ID.\n" +
+         "If you need help from support, send the diagnostic summary below instead. It never includes your IDs or personal info."),
         ("How does live monitoring work?",
-         "While live monitoring is on, HWID Checker re-reads every identifier at the interval you choose and compares it with the baseline. " +
-         "Each change is recorded once in the Change log and, if enabled, shown as a desktop notification. Monitoring continues while the app is locked or in the system tray."),
+         "While live monitoring is on, HWID Checker checks your hardware every few seconds. You choose how often at the bottom of the window. " +
+         "If something changes, it's saved in the Change log and you can get a desktop notification. It keeps checking even when the app is locked or in the system tray."),
         ("When should I save a new baseline?",
-         "After you intentionally change hardware or reinstall Windows. Review the highlighted changes first, then choose Save baseline (Ctrl+S). " +
-         "The previous baseline is kept as a backup file."),
+         "Save a new baseline after you change hardware on purpose, like installing a new drive or reinstalling Windows. " +
+         "Look over the highlighted changes first, then click Save baseline. Your old snapshot is kept as a backup."),
+        ("How do updates work?",
+         "HWID Checker updates itself. When a new version comes out, it downloads in the background and installs the next time you open the app. " +
+         "You can also click Restart to update at the top of the window. Every update is checked to make sure it's genuine before it installs."),
         ("Where is my information stored?",
-         "Everything stays on this PC in your local application data folder: the baseline, change history, settings and local accounts. " +
-         "Passwords are stored only as salted PBKDF2 hashes. HWID Checker doesn't upload anything."),
+         "Everything stays on your PC. Your snapshot, history, settings and login are saved in your Windows user folder. " +
+         "Passwords are scrambled so nobody can read them. HWID Checker never uploads your hardware info."),
     };
 
     static readonly string[] Troubleshooting =
     {
-        "Values show as “Unavailable”: HWID Checker asks for administrator rights at launch; accept the prompt. Also make sure the Windows Management Instrumentation service is running.",
-        "A scan takes a long time: choose a longer scan interval in Settings › Monitoring. TPM and graphics details are the slowest to read.",
-        "Everything shows as New after an update: confirm the values look right, then save a new baseline.",
-        "A network adapter keeps appearing and disappearing: VPN and virtualisation software create temporary adapters. This is expected.",
-        "Forgot your password: choose “Forgot password?” on the sign-in screen and enter your recovery code.",
-        "Contacting support: use “Copy summary” on this page. It excludes hardware identifiers, fingerprints and personal details.",
+        "Some values say Unavailable: close HWID Checker and open it again, then click Yes when Windows asks for permission. Some PCs simply don't share every value, and that's okay.",
+        "Scans feel slow: go to Settings, then Monitoring, and pick a longer scan interval.",
+        "Everything shows as New after an update: check that the values look right, then click Save baseline.",
+        "A network adapter keeps appearing and disappearing: VPN apps and virtual machine software add and remove network adapters. This is normal.",
+        "Forgot your password: on the sign in screen, click Forgot password? and enter the recovery code you saved when you signed up.",
+        "Need help from support: click Copy summary on this page and paste it into your message. It doesn't include your IDs or personal info.",
     };
 
     void PaintHelp(Graphics g)
@@ -103,7 +106,7 @@ public partial class Shell
         }
         if (shown == 0)
         {
-            D.Text(g, $"No answers match “{q}”.", T.F(19f), T.Muted, x0 + 25, y + 30);
+            D.Text(g, $"No answers match \"{q}\". Try a different word.", T.F(19f), T.Muted, x0 + 25, y + 30);
             y += 60;
         }
 
@@ -123,10 +126,10 @@ public partial class Shell
         }
         SupportRow("Diagnostic summary", "Includes the app version and scan errors. Excludes hardware identifiers.", "Copy summary", Ic.Copy, "help:diag",
             () => CopyText(DiagnosticSummary(), "Diagnostic summary copied", null, false));
-        SupportRow("Troubleshooting guide", "Fixes for unavailable values, slow scans and sign-in problems.", "Open guide", Ic.Book, "help:guide", ShowTroubleshooting);
+        SupportRow("Troubleshooting guide", "Quick fixes for the most common problems.", "Open guide", Ic.Book, "help:guide", ShowTroubleshooting);
         if (AppInfo.SupportUrl.Length > 0)
         {
-            SupportRow("Report a bug", "Tell us what went wrong. Attach the diagnostic summary.", "Report a bug", Ic.Bug, "help:bug", () => OpenUrl(AppInfo.SupportUrl));
+            SupportRow("Report a bug", "Tell us what went wrong. Include the diagnostic summary.", "Report a bug", Ic.Bug, "help:bug", () => OpenUrl(AppInfo.SupportUrl));
             SupportRow("Request a feature", "Suggest an improvement for a future version.", "Request a feature", Ic.Bulb, "help:feature", () => OpenUrl(AppInfo.SupportUrl));
         }
 
@@ -158,15 +161,18 @@ public partial class Shell
     void ShowTroubleshooting()
     {
         var f = T.F(17.5f);
+        var hf = T.F(17.5f, FontStyle.Bold);
         ShowModal("Troubleshooting guide", Ic.Book, (g, x, y, w) =>
         {
             float y0 = y;
             foreach (var t in Troubleshooting)
             {
-                var lines = D.Wrap(t, f, w - 22);
-                using (var b = new SolidBrush(T.P.Cyan)) g.FillEllipse(b, x + 2, y + 9, 6, 6);
-                foreach (var l in lines) { D.Text(g, l, f, T.Text2, x + 20, y + 12, w - 22); y += 25; }
-                y += 10;
+                int i = t.IndexOf(": ");
+                var problem = i > 0 ? t[..i] : t;
+                var fix = i > 0 ? char.ToUpper(t[i + 2]) + t[(i + 3)..] : "";
+                foreach (var l in D.Wrap(problem, hf, w)) { D.Text(g, l, hf, T.Text, x, y + 12, w); y += 25; }
+                foreach (var l in D.Wrap(fix, f, w)) { D.Text(g, l, f, T.Text2, x, y + 12, w); y += 25; }
+                y += 12;
             }
             return y - y0;
         }, 680, new ModalButton { Text = "Done", Primary = true });

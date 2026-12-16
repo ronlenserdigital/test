@@ -1,4 +1,8 @@
-# HWID Checker — Changelog
+# HWID Checker changelog
+
+## 1.1.1 (December 2026)
+- Help & support rewritten in plain language; dashes removed from app text.
+- New help answer: How do updates work?
 
 ## 1.1.0 (December 2026)
 - Automatic updates from the public `hwid-checker-releases` repo via `latest.json`. HWID Checker checks at launch and every 6 hours, downloads in the background, and installs when it next starts. You can also choose "Restart and update".

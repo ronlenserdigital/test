@@ -76,11 +76,11 @@ public partial class Shell
         float x = 351;
         var f18 = T.F(18f);
         D.Text(g, "Baseline", f18, T.Muted, x, cy); x += D.W("Baseline", f18) + 17;
-        var bTxt = S.Baseline == null ? "—" : FmtDateTime(S.Baseline.Saved);
+        var bTxt = S.Baseline == null ? "None yet" : FmtDateTime(S.Baseline.Saved);
         D.Text(g, bTxt, f18, T.Text2, x, cy); x += D.W(bTxt, f18) + 29;
         D.VLine(g, x, cy - 10, cy + 10, T.Faint); x += 29;
         D.Text(g, "Last scan", f18, T.Muted, x, cy); x += D.W("Last scan", f18) + 15;
-        D.Text(g, Scanning && S.LastScan == null ? "Scanning…" : S.LastScan.HasValue ? FmtTime(S.LastScan.Value) : "—", f18, T.Text2, x, cy);
+        D.Text(g, Scanning && S.LastScan == null ? "Scanning…" : S.LastScan.HasValue ? FmtTime(S.LastScan.Value) : "Not yet", f18, T.Text2, x, cy);
 
         // same width in both states; the icon turns while scanning
         Button(g, new RectangleF(x1 - 153, 75, 153, 47), "btn:rescan", Ic.Refresh, Scanning ? "Scanning" : "Rescan", () => RescanRequested?.Invoke(), true, 39, 66.5f,
@@ -324,7 +324,7 @@ public partial class Shell
         var hit = AddHit(new RectangleF(x - 6, top, 12, h), id, null, false, p => { set(p.X); Invalidate(); });
         hit.Cursor = Cursors.VSplit;
         hit.Focusable = false;
-        hit.Tooltip = "Drag to resize · double-click to reset";
+        hit.Tooltip = "Drag to resize. Double click to reset.";
         hit.DoubleClick = () => { var d = new AppSettings(); S.Settings.ColIdent = d.ColIdent; S.Settings.ColStatus = d.ColStatus; SettingsChanged?.Invoke(); };
         hit.Click = () => SettingsChanged?.Invoke();
     }
@@ -503,7 +503,7 @@ public partial class Shell
             void Block(string label, string val, Color c, string copyId)
             {
                 D.Text(g, label, T.F(16f, FontStyle.Bold), T.Text2, x, y + 10); y += 26;
-                var shown = val == null ? "—" : val == "(empty)" ? "Unavailable" : Show(val, r.Item.Name);
+                var shown = val == null ? "None" : val == "(empty)" ? "Unavailable" : Show(val, r.Item.Name);
                 var lines = D.WrapMono(shown, mono, w - 60);
                 var box = new RectangleF(x, y, w, lines.Count * 26 + 18);
                 D.Box(g, box, T.InputBg, T.InputBorder, 7);
@@ -521,7 +521,7 @@ public partial class Shell
             }
             Block("Current value", r.Current, r.IsChange ? T.ForStatus(r.Status) : T.Text, "modal:copyc");
             Block("Baseline value", r.Baseline, T.Text2, "modal:copyb");
-            var stTxt = r.Status switch { RowStatus.New => "New — not in the baseline", RowStatus.Changed => "Changed since the baseline", RowStatus.Missing => "Removed — no longer reported", _ => r.Current == "(empty)" ? "Unavailable on this PC" : "Same as the baseline" };
+            var stTxt = r.Status switch { RowStatus.New => "New. This wasn't in your baseline.", RowStatus.Changed => "Changed since your baseline.", RowStatus.Missing => "Removed. Your PC no longer reports this.", _ => r.Current == "(empty)" ? "Unavailable on this PC" : "Same as the baseline" };
             D.Text(g, "Status", T.F(16f, FontStyle.Bold), T.Text2, x, y + 10);
             D.Text(g, stTxt, T.F(17f), r.IsChange ? T.ForStatus(r.Status) : T.Text, x + 70, y + 10, w - 70);
             y += 26;
@@ -535,7 +535,7 @@ public partial class Shell
     internal string ViewAsText(bool mask)
     {
         var sb = new StringBuilder();
-        sb.Append($"{AppInfo.Name} — {(Component == "All" ? "All hardware" : Component)}\r\n");
+        sb.Append($"{AppInfo.Name}: {(Component == "All" ? "All hardware" : Component)}\r\n");
         sb.Append($"Scanned: {(S.LastScan.HasValue ? S.LastScan.Value.ToString("yyyy-MM-dd HH:mm:ss", Inv) : "-")}   Baseline: {(S.Baseline == null ? "-" : S.Baseline.Saved.ToString("yyyy-MM-dd HH:mm:ss", Inv))}\r\n");
         sb.Append($"Fingerprint: {(mask ? D.Mask(S.Fingerprint) : S.Fingerprint)}\r\n\r\n");
         string lastHead = null;
@@ -545,7 +545,7 @@ public partial class Shell
             if (head != lastHead) { sb.Append($"[{head}]\r\n"); lastHead = head; }
             string M(string v) => mask && D.Sensitive(r.Item.Name) ? D.Mask(v) : v;
             sb.Append($"  {r.Item.Name}: {(r.Current == "(empty)" ? "(unavailable)" : M(r.Current)) ?? "(removed)"}");
-            if (r.IsChange) sb.Append($"   [{StatusWord(r.Status).ToUpperInvariant()} — baseline: {M(r.Baseline) ?? "-"}]");
+            if (r.IsChange) sb.Append($"   [{StatusWord(r.Status).ToUpperInvariant()}, baseline: {M(r.Baseline) ?? "-"}]");
             sb.Append("\r\n");
         }
         return sb.ToString();

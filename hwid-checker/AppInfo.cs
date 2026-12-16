@@ -28,24 +28,30 @@ public static class AppInfo
 
     public static readonly (string version, string date, string[] notes)[] ReleaseNotes =
     {
+        ("1.1.1", "December 2026", new[]
+        {
+            "Help & support is rewritten in plain, simple language.",
+            "Cleaner wording across the app.",
+            "New help answer: How do updates work?",
+        }),
         ("1.1.0", "December 2026", new[]
         {
             "Automatic updates: HWID Checker checks for new versions, downloads them in the background and installs them when you restart.",
             "Every update is verified with a SHA-256 checksum before it's installed; anything that doesn't match is discarded.",
             "Patch notes are shown before you update and once after an update.",
-            "Settings › General › Updates: check now, automatic downloads and the current version.",
+            "In Settings, under General, you can check for updates and turn automatic downloads on or off.",
             "Developer attribution in About and in the file properties.",
         }),
         ("1.0.0", "December 2026", new[]
         {
-            "Refined brand identity: new two-tone logo and Windows application icon.",
+            "A new logo and Windows app icon.",
             "Distinct icons for every hardware component.",
-            "New Help & support page with searchable answers, a privacy-safe diagnostic summary and a troubleshooting guide.",
+            "A new Help & support page with answers you can search, a diagnostic summary that keeps your info private, and a troubleshooting guide.",
             "Reorganised Settings: Account & security, General, Monitoring, Appearance and Privacy.",
             "Light, dark and system themes; compact table density; interface scaling; reduced motion.",
             "Comparison table: equal value columns, adjustable widths, highlighted character differences, expand/collapse all.",
             "Keyboard shortcuts, context menus, confirmation dialogs and focus indicators.",
-            "Local accounts with recovery codes, remember sign-in and automatic locking.",
+            "Local accounts with recovery codes, remember me, and automatic locking.",
             "Desktop notifications, system tray and launch with Windows.",
         }),
     };

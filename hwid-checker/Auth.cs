@@ -58,7 +58,7 @@ public static class Auth
     public static string ValidateUsername(string u)
     {
         u = u?.Trim() ?? "";
-        if (u.Length < 3 || u.Length > 32) return "Username must be 3–32 characters.";
+        if (u.Length < 3 || u.Length > 32) return "Username must be 3 to 32 characters.";
         if (!Regex.IsMatch(u, "^[A-Za-z0-9_.-]+$")) return "Username can use letters, numbers, dot, dash and underscore.";
         return null;
     }

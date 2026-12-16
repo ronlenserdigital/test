@@ -189,7 +189,7 @@ public static class Store
         var sb = new StringBuilder();
         foreach (var e in events)
         {
-            if (e.Type == EventTypes.BaselineSaved) sb.Append($"=== {e.Time:yyyy-MM-dd HH:mm:ss} — baseline saved ({e.Count} identifiers) ===\r\n");
+            if (e.Type == EventTypes.BaselineSaved) sb.Append($"=== {e.Time:yyyy-MM-dd HH:mm:ss} baseline saved ({e.Count} identifiers) ===\r\n");
             else sb.Append($"[{e.Time:yyyy-MM-dd HH:mm:ss}] [{e.Type}] {e.Component} | {e.Group} | {e.Name}\r\n    was: {e.Old ?? "-"}\r\n    now: {e.New ?? "-"}\r\n");
         }
         if (sb.Length == 0) return;
