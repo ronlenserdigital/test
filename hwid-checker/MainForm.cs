@@ -42,7 +42,7 @@ public class MainForm : Form
         fit = Math.Min(1f, Math.Min(wa.Width * 0.96f / (1585 * dpiScale), wa.Height * 0.94f / (992 * dpiScale)));
         if (qc && Qc.Zoom > 0) { fit = Qc.Zoom / dpiScale; }
         shell.Z = ZoomFor(dpiScale);
-        MinimumSize = new Size((int)(1060 * shell.Z), (int)(660 * shell.Z));
+        MinimumSize = new Size((int)(1060 * shell.Z), (int)(880 * shell.Z));
         var size = new Size((int)Math.Round(1585 * shell.Z), (int)Math.Round(992 * shell.Z));
         Size = size;
         Location = qc ? new Point(0, 0) : new Point(wa.X + (wa.Width - size.Width) / 2, wa.Y + (wa.Height - size.Height) / 2);
@@ -173,7 +173,7 @@ public class MainForm : Form
         shell.ApplyTheme();
         ApplyDarkFrame();
         var z = ZoomFor(dpiScale);
-        if (Math.Abs(z - shell.Z) > 0.001f) { shell.Z = z; MinimumSize = new Size((int)(1060 * z), (int)(660 * z)); }
+        if (Math.Abs(z - shell.Z) > 0.001f) { shell.Z = z; MinimumSize = new Size((int)(1060 * z), (int)(880 * z)); }
         UpdateTray();
         if (state.Settings.LaunchWithWindows != appliedStartup)
         {

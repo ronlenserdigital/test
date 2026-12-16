@@ -1,5 +1,14 @@
 # HWID Checker changelog
 
+## 1.3.0 (December 2026)
+- New Security page:
+  - Firmware status: TPM 2.0, Secure Boot and boot mode.
+  - Switches for Memory integrity, virtualization-based security, the Hyper-V hypervisor and test signing (bcdedit), all applied after a restart.
+  - Windows Firewall switch for each network type (netsh); policy-managed settings show as Locked.
+  - BitLocker: status, pause for one restart (manage-bde) and recovery key (WMI, shown only after confirming).
+  - Read only: Credential Guard, Smart App Control and DMA protection.
+- A restart banner appears when changes are waiting for a restart. Turning a protection off asks you to confirm first.
+
 ## 1.2.0 (December 2026)
 - Security section on the System page: Boot mode, Secure Boot, TPM 2.0 and TPM version, with green/red status dots.
 - "Turn on or off" guide and a "Restart to UEFI settings" button (`shutdown /r /fw`). Windows doesn't allow apps to toggle TPM or Secure Boot directly.

@@ -28,8 +28,11 @@ public partial class Shell
          "Save a new baseline after you change hardware on purpose, like installing a new drive or reinstalling Windows. " +
          "Look over the highlighted changes first, then click Save baseline. Your old snapshot is kept as a backup."),
         ("How do I check or change TPM 2.0 and Secure Boot?",
-         "Click System in the sidebar. The Security section shows whether TPM 2.0 and Secure Boot are on, with a green or red dot. " +
+         "Click Security in the sidebar. It shows whether TPM 2.0 and Secure Boot are on. " +
          "To change them, click Turn on or off. Windows doesn't let apps flip these switches, so HWID Checker restarts your PC into its firmware settings and shows you what to change."),
+        ("What can I turn on or off on the Security page?",
+         "Memory integrity, virtualization-based security, the Hyper-V hypervisor, test signing mode and Windows Firewall. " +
+         "Most of these need a restart, and the page tells you when. You can also pause BitLocker for one restart and see your BitLocker recovery key."),
         ("How do updates work?",
          "HWID Checker updates itself. When a new version comes out, it downloads in the background and installs the next time you open the app. " +
          "You can also click Restart to update at the top of the window. Every update is checked to make sure it's genuine before it installs."),

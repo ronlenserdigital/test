@@ -265,7 +265,7 @@ public partial class Shell
                         D.Box(g, sbr, D.Mix(T.BtnBg, T.BtnBgHover, shv), T.BtnBorder, 6);
                         Icons.Draw(g, Ic.Sliders, sbr.X + 19, cy, 17, T.Icon, 1.6f);
                         D.Text(g, "Turn on or off", bf2, T.Text, sbr.X + 34, cy);
-                        AddHit(ClipRect(sbr, bodyTop, bodyBottom), "sec:manage", ShowSecurityGuide).Radius = 6;
+                        AddHit(ClipRect(sbr, bodyTop, bodyBottom), "sec:manage", () => { Navigate(Page.Security); LoadSecurity(); }).Radius = 6;
                     }
                     h.Context = p => ContextMenu(p,
                         (isCol ? "Expand group" : "Collapse group", () => { if (!collapsed.Remove(key)) collapsed.Add(key); Invalidate(); }),

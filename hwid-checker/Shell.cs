@@ -1,6 +1,6 @@
 namespace HwidChecker;
 
-public enum Page { Identifiers, ChangeLog, Settings, Help, Auth }
+public enum Page { Identifiers, ChangeLog, Security, Settings, Help, Auth }
 
 /// <summary>
 /// One double-buffered, custom-rendered surface for the whole window. Everything is laid out in reference
@@ -159,7 +159,7 @@ public partial class Shell : Control
     }
 
     // ---- per page scroll ----
-    readonly Dictionary<Page, float> scroll = new() { [Page.Identifiers] = 0, [Page.ChangeLog] = 0, [Page.Settings] = 0, [Page.Help] = 0, [Page.Auth] = 0 };
+    readonly Dictionary<Page, float> scroll = new() { [Page.Identifiers] = 0, [Page.ChangeLog] = 0, [Page.Settings] = 0, [Page.Help] = 0, [Page.Auth] = 0, [Page.Security] = 0 };
     readonly Dictionary<Page, (float top, float bottom, float content)> scrollArea = new();
 
     float LW => Width / Z;
@@ -310,6 +310,7 @@ public partial class Shell : Control
             case Page.ChangeLog: PaintLog(g); break;
             case Page.Settings: PaintSettings(g); break;
             case Page.Help: PaintHelp(g); break;
+            case Page.Security: PaintSecurity(g); break;
             case Page.Auth: PaintAuth(g); break;
         }
         if (Page != Page.Auth)
@@ -412,10 +413,11 @@ public partial class Shell : Control
 
         Item(97, "nav:ident", "Identifiers", Ic.Identifiers, Page == Page.Identifiers, true, () => Navigate(Page.Identifiers));
         Item(147, "nav:log", "Change log", Ic.History, Page == Page.ChangeLog, true, () => Navigate(Page.ChangeLog));
-        D.HLine(g, 20, 268, 192, T.Divider);
-        DrawSpaced(g, "COMPONENTS", T.F(15.5f), T.Muted, 29, 228, 0.9f);
+        Item(197, "nav:sec", "Security", Ic.Shield, Page == Page.Security, true, () => { Navigate(Page.Security); LoadSecurity(); });
+        D.HLine(g, 20, 268, 238, T.Divider);
+        DrawSpaced(g, "COMPONENTS", T.F(15.5f), T.Muted, 29, 272, 0.9f);
 
-        float y = 280;
+        float y = 322;
         foreach (var n in NavComponents)
         {
             string count = null; Color? cc = null;
@@ -427,7 +429,7 @@ public partial class Shell : Control
             }
             var comp = n.comp;
             Item(y, "nav:c:" + comp, n.label, n.icon, Page == Page.Identifiers && Component == comp, false, () => Navigate(Page.Identifiers, comp), count, cc);
-            y += 47.4f;
+            y += 46.5f;
         }
 
         D.HLine(g, 20, 268, LH - 140, T.Divider);

@@ -28,6 +28,14 @@ public static class AppInfo
 
     public static readonly (string version, string date, string[] notes)[] ReleaseNotes =
     {
+        ("1.3.0", "December 2026", new[]
+        {
+            "New Security page in the sidebar.",
+            "Turn Memory integrity, virtualization-based security, the Hyper-V hypervisor and test signing mode on or off.",
+            "Turn Windows Firewall on or off for domain, private and public networks.",
+            "BitLocker: see if it's on, pause it for one restart, and show your recovery key.",
+            "See Credential Guard, Smart App Control and DMA protection at a glance.",
+        }),
         ("1.2.0", "December 2026", new[]
         {
             "See if TPM 2.0 and Secure Boot are on or off. Open System in the sidebar and look at the Security section.",

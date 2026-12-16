@@ -13,8 +13,8 @@
     <Company>Ron Lenser Digital</Company>
     <Authors>Ron Lenser Digital</Authors>
     <Copyright>© 2026 Ron Lenser Digital</Copyright>
-    <Version>1.2.0</Version>
-    <FileVersion>1.2.0.0</FileVersion>
+    <Version>1.3.0</Version>
+    <FileVersion>1.3.0.0</FileVersion>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationManifest>app.manifest</ApplicationManifest>
