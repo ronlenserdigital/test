@@ -28,6 +28,12 @@ public static class AppInfo
 
     public static readonly (string version, string date, string[] notes)[] ReleaseNotes =
     {
+        ("1.2.0", "December 2026", new[]
+        {
+            "See if TPM 2.0 and Secure Boot are on or off. Open System in the sidebar and look at the Security section.",
+            "New Turn on or off button with simple steps, and a button that restarts your PC straight into its firmware settings.",
+            "If TPM or Secure Boot changes, it's flagged and saved in your Change log like any other change.",
+        }),
         ("1.1.1", "December 2026", new[]
         {
             "Help & support is rewritten in plain, simple language.",

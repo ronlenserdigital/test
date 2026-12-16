@@ -46,6 +46,7 @@ public static class Icons
         if (group.Contains("river")) return Ic.Cpu;
         if (group == "Volumes") return Ic.Database;
         if (group == "TPM") return Ic.Shield;
+        if (group == "Security") return Ic.Lock;
         if (group.StartsWith("Memory")) return Ic.Ram;
         if (group == "Windows") return Ic.Windows;
         if (group == "SMBIOS") return Ic.Rom;

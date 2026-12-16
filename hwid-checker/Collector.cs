@@ -214,6 +214,24 @@ public static class Collector
             Add("System", "SMBIOS", "Product name", o["Name"]);
             Add("System", "SMBIOS", "Vendor", o["Vendor"]);
         }
+
+        // ---- Security: Secure Boot + TPM 2.0 status ----
+        var fw = FirmwareType();
+        Add("System", "Security", "Boot mode", fw);
+        var sb = Reg(@"SYSTEM\CurrentControlSet\Control\SecureBoot\State", "UEFISecureBootEnabled");
+        Add("System", "Security", "Secure Boot", fw == "Legacy BIOS" ? "Not supported (Legacy BIOS)" : sb is int sbv ? (sbv == 1 ? "Enabled" : "Disabled") : "Unknown");
+        string tpmVer = null; bool? tpmOn = null, tpmAct = null;
+        foreach (var o in Query(@"root\CIMV2\Security\MicrosoftTpm", "SELECT SpecVersion, IsEnabled_InitialValue, IsActivated_InitialValue FROM Win32_Tpm"))
+        {
+            tpmVer = o["SpecVersion"]?.ToString().Split(',')[0].Trim();
+            tpmOn = o["IsEnabled_InitialValue"] as bool?;
+            tpmAct = o["IsActivated_InitialValue"] as bool?;
+        }
+        string tpm2 = tpmVer == null ? "Not found or turned off in firmware"
+            : !tpmVer.StartsWith("2") ? $"Not available (TPM {tpmVer} only)"
+            : tpmOn == false ? "Disabled" : tpmAct == false ? "Enabled, not activated" : "Enabled";
+        Add("System", "Security", "TPM 2.0", tpm2);
+        Add("System", "Security", "TPM version", tpmVer ?? "None");
         Add("System", "Windows", "MachineGuid", Reg(@"SOFTWARE\Microsoft\Cryptography", "MachineGuid"));
         Add("System", "Windows", "HwProfileGuid", Reg(@"SYSTEM\CurrentControlSet\Control\IDConfigDB\Hardware Profiles\0001", "HwProfileGuid"));
         Add("System", "Windows", "SQM MachineId", Reg(@"SOFTWARE\Microsoft\SQMClient", "MachineId"));
@@ -374,6 +392,15 @@ public static class Collector
             return output.Result.Trim();
         }
         catch { return null; }
+    }
+
+    [DllImport("kernel32.dll")]
+    static extern bool GetFirmwareType(out uint type);
+
+    static string FirmwareType()
+    {
+        try { if (GetFirmwareType(out var t)) return t == 2 ? "UEFI" : t == 1 ? "Legacy BIOS" : "Unknown"; } catch { }
+        return Reg(@"SYSTEM\CurrentControlSet\Control\SecureBoot\State", "UEFISecureBootEnabled") != null ? "UEFI" : "Unknown";
     }
 
     [DllImport("iphlpapi.dll", ExactSpelling = true)]

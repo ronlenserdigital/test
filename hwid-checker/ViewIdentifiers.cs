@@ -256,6 +256,17 @@ public partial class Shell
                     }
                     var h = AddHit(vis, "grp:" + key, () => { if (!collapsed.Remove(key)) collapsed.Add(key); Invalidate(); });
                     h.Radius = 2;
+                    if (key == "System/Security")
+                    {
+                        var bf2 = T.F(16.5f);
+                        float bw2 = D.W("Turn on or off", bf2) + 54;
+                        var sbr = new RectangleF(tx1 - 12 - bw2, y + 4, bw2, v.H - 8);
+                        float shv = H("sec:manage");
+                        D.Box(g, sbr, D.Mix(T.BtnBg, T.BtnBgHover, shv), T.BtnBorder, 6);
+                        Icons.Draw(g, Ic.Sliders, sbr.X + 19, cy, 17, T.Icon, 1.6f);
+                        D.Text(g, "Turn on or off", bf2, T.Text, sbr.X + 34, cy);
+                        AddHit(ClipRect(sbr, bodyTop, bodyBottom), "sec:manage", ShowSecurityGuide).Radius = 6;
+                    }
                     h.Context = p => ContextMenu(p,
                         (isCol ? "Expand group" : "Collapse group", () => { if (!collapsed.Remove(key)) collapsed.Add(key); Invalidate(); }),
                         ("Expand all groups", () => { foreach (var k in VisibleGroupKeys()) collapsed.Remove(k); Invalidate(); }),
@@ -367,9 +378,17 @@ public partial class Shell
             return;
         }
         var shown = Show(raw, r.Item.Name);
+        if (r.Item.Group == "Security" && r.Item.Name != "TPM version")
+        {
+            // security status gets a coloured dot: green = on, red = off / missing
+            bool on = raw == "Enabled" || raw == "UEFI";
+            bool off = raw.StartsWith("Disabled") || raw.StartsWith("Not") || raw == "Legacy BIOS";
+            using (var b = new SolidBrush(on ? T.Green : off ? T.P.Removed : T.P.Unavailable)) g.FillEllipse(b, x, cy - 5, 10, 10);
+            x += 18; maxW -= 18;
+        }
         var text = D.FitMono(shown, f, maxW, out bool trimmed);
         // highlight differing characters (common prefix/suffix kept plain)
-        if (r.Status == RowStatus.Changed && shown == raw && r.Current != null && r.Baseline != null)
+        if (r.Status == RowStatus.Changed && shown == raw && r.Item.Group != "Security" && r.Current != null && r.Baseline != null)
         {
             string a = r.Current, b = r.Baseline, mine = current ? a : b;
             int pre = 0; while (pre < a.Length && pre < b.Length && a[pre] == b[pre]) pre++;

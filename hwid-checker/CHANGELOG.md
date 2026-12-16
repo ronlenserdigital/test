@@ -1,5 +1,10 @@
 # HWID Checker changelog
 
+## 1.2.0 (December 2026)
+- Security section on the System page: Boot mode, Secure Boot, TPM 2.0 and TPM version, with green/red status dots.
+- "Turn on or off" guide and a "Restart to UEFI settings" button (`shutdown /r /fw`). Windows doesn't allow apps to toggle TPM or Secure Boot directly.
+- TPM/Secure Boot changes are compared against the baseline and logged.
+
 ## 1.1.1 (December 2026)
 - Help & support rewritten in plain language; dashes removed from app text.
 - New help answer: How do updates work?
