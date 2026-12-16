@@ -45,7 +45,7 @@ public class Baseline
 
 public static class EventTypes
 {
-    public const string New = "New", Changed = "Changed", Missing = "Missing", Restored = "Restored", BaselineSaved = "Baseline saved";
+    public const string New = "New", Changed = "Changed", Missing = "Removed", Restored = "Restored", BaselineSaved = "Baseline saved";
     public static readonly string[] All = { New, Changed, Missing, Restored, BaselineSaved };
 }
 
@@ -74,11 +74,41 @@ public class AppSettings
     public string ExportFormat { get; set; } = "txt"; // txt | csv | json
     public bool MaskExports { get; set; } = true;
     public int AutoLockMinutes { get; set; } = 15;   // 0 = never
+    // general
+    public bool LaunchWithWindows { get; set; }
+    public bool MinimizeToTray { get; set; }
+    public bool RememberWindow { get; set; } = true;
+    public int WindowX { get; set; }
+    public int WindowY { get; set; }
+    public int WindowW { get; set; }
+    public int WindowH { get; set; }
+    public bool WindowMaximized { get; set; }
+    // monitoring
+    public bool Notifications { get; set; } = true;
+    // appearance
+    public string Theme { get; set; } = "dark";          // dark | light | system
+    public string Density { get; set; } = "comfortable"; // comfortable | compact
+    public int Scale { get; set; }                       // percent; 0 = automatic
+    public bool ReducedMotion { get; set; }
+    // privacy
+    public bool MaskOnScreen { get; set; }
+    public int ClipboardClearSeconds { get; set; }       // 0 = never
+    // table layout (fractions of table width)
+    public float ColIdent { get; set; } = 0.2748f;
+    public float ColStatus { get; set; } = 0.1378f;
 
     public static readonly int[] Intervals = { 2, 5, 10, 30, 60 };
     public static readonly int[] HistoryOptions = { 7, 30, 90, 365, 0 };
     public static readonly string[] Formats = { "txt", "csv", "json" };
     public static readonly int[] AutoLockOptions = { 0, 5, 15, 30, 60 };
+    public static readonly string[] Themes = { "dark", "light", "system" };
+    public static string ThemeLabel(string t) => t switch { "light" => "Light", "system" => "Use system setting", _ => "Dark" };
+    public static readonly string[] Densities = { "comfortable", "compact" };
+    public static string DensityLabel(string d) => d == "compact" ? "Compact" : "Comfortable";
+    public static readonly int[] Scales = { 0, 90, 100, 110, 125, 150 };
+    public static string ScaleLabel(int s) => s == 0 ? "Automatic" : $"{s}%";
+    public static readonly int[] ClipboardOptions = { 0, 30, 60, 120 };
+    public static string ClipboardLabel(int s) => s == 0 ? "Never" : s < 60 ? $"After {s} seconds" : s == 60 ? "After 1 minute" : $"After {s / 60} minutes";
     public static string AutoLockLabel(int m) => m == 0 ? "Never" : m == 60 ? "1 hour" : $"{m} minutes";
 
     public static string IntervalShort(int s) => s < 60 ? $"Every {s}s" : $"Every {s / 60}m";
@@ -125,7 +155,12 @@ public static class Store
 
     public static List<HistoryEvent> LoadHistory()
     {
-        try { return File.Exists(HistoryPath) ? JsonSerializer.Deserialize<List<HistoryEvent>>(File.ReadAllText(HistoryPath)) ?? new() : new(); }
+        try
+        {
+            var list = File.Exists(HistoryPath) ? JsonSerializer.Deserialize<List<HistoryEvent>>(File.ReadAllText(HistoryPath)) ?? new() : new();
+            foreach (var e in list) if (e.Type == "Missing") e.Type = EventTypes.Missing; // v1 name
+            return list;
+        }
         catch { return new(); }
     }
 

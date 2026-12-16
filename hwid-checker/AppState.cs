@@ -14,6 +14,8 @@ public class AppState
     public DateTime? LastScan;
     public string Fingerprint = "----";
     public bool Persist = true;   // false in QC preview mode (never touches disk)
+    public long LastScanMs;
+    public List<string> ScanErrors = new();
 
     public int ChangeCount => Rows.Count(r => r.IsChange);
     public int UnchangedCount => Rows.Count(r => !r.IsChange);
@@ -28,7 +30,7 @@ public class AppState
     }
 
     /// <summary>Applies a fresh scan: creates a baseline if none, diffs, and records history transitions.</summary>
-    public void ApplyScan(List<HwItem> items, DateTime when)
+    public List<HistoryEvent> ApplyScan(List<HwItem> items, DateTime when)
     {
         Current = items;
         LastScan = when;
@@ -41,6 +43,7 @@ public class AppState
             Store.SaveHistory(Prune());
             Store.AppendTextLog(ev);
         }
+        return ev;
     }
 
     public void SaveBaseline(DateTime when)

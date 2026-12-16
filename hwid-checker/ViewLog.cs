@@ -40,9 +40,9 @@ public partial class Shell
         var evr = new RectangleF(x1 - 277, fy, 277, fh);
         var cpr = new RectangleF(evr.X - 17 - 292, fy, 292, fh);
         var sr = new RectangleF(x0, fy, cpr.X - 16 - x0, fh);
-        D.Box(g, sr, T.InputBg, logSearch.Focused ? T.InputBorderFocus : Hover("search:log") ? Color.FromArgb(0x63, 0x69, 0x73) : T.InputBorder, 7);
+        D.Box(g, sr, T.InputBg, logSearch.Focused ? T.InputBorderFocus : D.Mix(T.InputBorder, T.P.InputBorderHover, H("search:log")), 7);
         Icons.Draw(g, Ic.Search, x0 + 27, fcy, 23, T.Text2, 1.8f);
-        AddHit(sr, "search:log", () => ShowInput(logSearch), false);
+        AddHit(sr, "search:log", () => ShowInput(logSearch), false).Focusable = true;
         if (logSearch.Text.Length == 0)
         {
             if (!logSearch.Visible) D.Text(g, "Search history", T.F(18.75f), T.Muted, x0 + 52, fcy);
@@ -60,7 +60,7 @@ public partial class Shell
         var compOpts = new[] { "All components", "All hardware" }.Concat(Collector.Components).ToArray();
         DrawDropdown(g, cpr, logComponent, "dd:logcomp", 18f, T.InputBg);
         AddHit(cpr, "dd:logcomp", () => OpenPopup("dd:logcomp", cpr, compOpts, Array.IndexOf(compOpts, logComponent), i => { logComponent = compOpts[i]; scroll[Page.ChangeLog] = 0; }));
-        var evOpts = new[] { "All events" }.Concat(EventTypes.All).ToArray();
+        var evOpts = new[] { "All events" }.Concat(EventTypes.All).ToArray(); // New, Changed, Removed, Restored, Baseline saved
         DrawDropdown(g, evr, logEvent, "dd:logevent", 18f, T.InputBg);
         AddHit(evr, "dd:logevent", () => OpenPopup("dd:logevent", evr, evOpts, Array.IndexOf(evOpts, logEvent), i => { logEvent = evOpts[i]; scroll[Page.ChangeLog] = 0; }));
 
@@ -109,7 +109,7 @@ public partial class Shell
                 var id = "day:" + day.Key.Ticks;
                 if (y + dayH > bodyTop && y < bodyBottom)
                 {
-                    D.Fill(g, dr, Hover(id) ? Color.FromArgb(0x26, 0x2c, 0x34) : T.GroupHeader);
+                    D.Fill(g, dr, D.Mix(T.GroupHeader, T.P.GroupHeaderHover, H(id)));
                     D.HLine(g, tx0, tx1, y + dayH - 1, T.GroupLine);
                     var col = collapsedDays.Contains(day.Key);
                     Icons.Draw(g, col ? Ic.ChevronRight : Ic.ChevronDown, tx0 + 23, cy, 19, T.Icon, 1.8f);
@@ -132,16 +132,18 @@ public partial class Shell
                 var rr = new RectangleF(tx0, y, tw, h);
                 rowRects.Add(rr);
                 float cy = y + rowH / 2;
-                bool amber = e.Type is EventTypes.New or EventTypes.Missing or EventTypes.Changed;
+                var st = e.Type switch { EventTypes.New => RowStatus.New, EventTypes.Missing => RowStatus.Missing, _ => RowStatus.Changed };
+                var accent = e.Type == EventTypes.Restored ? T.Green : T.ForStatus(st);
                 var rowId = "ev:" + eid;
-                bool hov = Hover(rowId) || (exp && HoverRect(new RectangleF(tx0, y, tw, rowH)) && hoverId == rowId);
+                float hvr = H(rowId);
+                bool hov = hvr > 0.5f;
                 if (exp)
                 {
-                    D.Fill(g, rr, T.AmberRow);
-                    D.Fill(g, new RectangleF(tx0 - 4, y, 4, h - 1), T.Amber, 1.5f);
+                    D.Fill(g, rr, e.Type == EventTypes.Restored ? T.GreenBg : T.RowTint(st));
+                    D.Fill(g, new RectangleF(tx0 - 4, y, 4, h - 1), accent, 1.5f);
                 }
-                else D.Fill(g, rr, hov ? T.RowHover : T.Row);
-                D.HLine(g, tx0, tx1, y + h - 1, exp ? T.AmberRowLine : T.RowLine);
+                else D.Fill(g, rr, D.Mix(T.Row, T.RowHover, hvr));
+                D.HLine(g, tx0, tx1, y + h - 1, exp ? (e.Type == EventTypes.Restored ? T.GreenBorder : T.RowTintLine(st)) : T.RowLine);
 
                 if (e.IsChange && (exp || hov)) Icons.Draw(g, exp ? Ic.ChevronDown : Ic.ChevronRight, tx0 + 29, cy, 19, T.Icon, 1.8f);
                 D.Text(g, FmtTime(e.Time), f19, T.Text, tx0 + 72, cy);
@@ -149,50 +151,69 @@ public partial class Shell
                 Ic icon; Color ic, tc; bool bold = false;
                 switch (e.Type)
                 {
-                    case EventTypes.New: icon = Ic.Plus; ic = tc = T.Amber; bold = true; break;
-                    case EventTypes.Missing: icon = Ic.Minus; ic = tc = T.Amber; bold = true; break;
-                    case EventTypes.Changed: icon = Ic.Swap; ic = T.Icon; tc = T.Text; break;
+                    case EventTypes.New: icon = Ic.Plus; ic = tc = T.P.New; bold = true; break;
+                    case EventTypes.Missing: icon = Ic.Minus; ic = tc = T.P.Removed; bold = true; break;
+                    case EventTypes.Changed: icon = Ic.Swap; ic = T.P.Changed; tc = T.Text; break;
                     case EventTypes.Restored: icon = Ic.Undo; ic = T.Green; tc = T.Text; break;
-                    default: icon = Ic.Bookmark; ic = T.Blue; tc = T.Text; break;
+                    default: icon = Ic.Bookmark; ic = T.P.Cyan; tc = T.Text; break;
                 }
                 Icons.Draw(g, icon, cEvent + 12, cy, e.Type == EventTypes.New || e.Type == EventTypes.Missing ? 23 : 22, ic, e.Type == EventTypes.New ? 2.2f : 1.8f);
                 D.Text(g, e.Type, T.F(19f, bold ? FontStyle.Bold : FontStyle.Regular), tc, cEvent + 34, cy, cComp - cEvent - 40);
                 D.Text(g, e.Component, f19, T.Text, cComp + 3, cy, cDet - cComp - 12);
-                var det = e.Type == EventTypes.Changed ? (e.Old != null && e.Old.Length + (e.New?.Length ?? 0) <= 16 ? $"{e.Name} {e.Old} → {e.New}" : e.Name) : e.Details;
+                var det = e.Type == EventTypes.Changed ? ((!S.Settings.MaskOnScreen || !D.Sensitive(e.Name)) && e.Old != null && e.Old.Length + (e.New?.Length ?? 0) <= 16 ? $"{e.Name} {e.Old} → {e.New}" : e.Name) : e.Details;
                 D.Text(g, det, f19, T.Text, cDet + 2, cy, tx1 - cDet - 14);
 
-                if (e.IsChange)
-                    AddHit(ClipRect(new RectangleF(tx0, y, tw, rowH), bodyTop, bodyBottom), rowId, () => { if (!expandedEvents.Remove(eid)) expandedEvents.Add(eid); Invalidate(); });
+                var rowHit = AddHit(ClipRect(new RectangleF(tx0, y, tw, rowH), bodyTop, bodyBottom), rowId, e.IsChange ? () => { if (!expandedEvents.Remove(eid)) expandedEvents.Add(eid); Invalidate(); } : null, e.IsChange);
+                rowHit.Radius = 2;
+                var ev = e;
+                rowHit.Context = p => ContextMenu(p,
+                    (ev.IsChange ? (exp ? "Collapse" : "Expand") : null, () => { if (!expandedEvents.Remove(eid)) expandedEvents.Add(eid); Invalidate(); }),
+                    ("Copy details", () => CopyText($"{ev.Time:yyyy-MM-dd HH:mm:ss}  {ev.Type}  {ev.Component}  {ev.Details}" + (ev.IsChange ? $"  baseline: {ev.Old ?? "-"}  current: {ev.New ?? "-"}" : ""), "Event copied")),
+                    (ev.New != null ? "Copy current value" : null, () => CopyText(ev.New, "Current value copied")),
+                    (ev.Old != null ? "Copy baseline value" : null, () => CopyText(ev.Old, "Baseline value copied")));
 
                 if (exp)
                 {
                     var card = new RectangleF(tx0 + 94, y + 41, tx1 - tx0 - 97, 80);
-                    D.Box(g, card, T.AmberCard, T.AmberCardBorder, 6);
+                    D.Box(g, card, D.Mix(T.RowTint(st), T.Main, 0.35f), T.RowTintLine(st), 6);
                     float vx = cEvent + 154;
                     var lf = T.F(17.5f, FontStyle.Bold);
                     var mono = T.Mono(18.5f);
                     float r1 = card.Y + 23, r2 = card.Y + 57;
                     D.Text(g, "Baseline value", lf, T.Text, card.X + 21, r1);
                     D.Text(g, "Current value", lf, T.Text, card.X + 21, r2);
-                    if (e.Old == null) D.HLine(g, vx + 1, vx + 13, r1, T.Text, 1.6f); else D.Text(g, e.Old, mono, T.Text2, vx, r1, card.Right - vx - 60);
-                    if (e.New == null) D.HLine(g, vx + 1, vx + 13, r2, T.Amber, 1.6f);
+                    if (e.Old == null) D.HLine(g, vx + 1, vx + 13, r1, T.Text, 1.6f); else D.Text(g, Show(e.Old, e.Name), mono, T.Text2, vx, r1, card.Right - vx - 60);
+                    if (e.New == null) D.HLine(g, vx + 1, vx + 13, r2, accent, 1.6f);
                     else
                     {
-                        D.Text(g, e.New, mono, T.Amber, vx, r2, card.Right - vx - 60);
-                        var w = Math.Min(D.W(e.New, mono), card.Right - vx - 60);
+                        D.Text(g, Show(e.New, e.Name), mono, accent, vx, r2, card.Right - vx - 60);
+                        var w = Math.Min(D.W(Show(e.New, e.Name), mono), card.Right - vx - 60);
                         var cr = new RectangleF(vx + w + 6, r2 - 15, 30, 30);
                         var cid = "copy:" + eid;
-                        if (Hover(cid)) D.Fill(g, cr, Color.FromArgb(40, 255, 255, 255), 5);
+                        if (H(cid) > 0) D.Fill(g, cr, D.Alpha(T.P.IsDark ? Color.White : Color.Black, (int)(30 * H(cid))), 5);
                         Icons.Draw(g, Ic.Copy, cr.X + 15, r2, 21, T.Icon, 1.6f);
                         var val = e.New;
-                        AddHit(ClipRect(cr, bodyTop, bodyBottom), cid, () => CopyText(val));
+                        AddHit(ClipRect(cr, bodyTop, bodyBottom), cid, () => CopyText(val, null, new PointF(cr.X + 15, cr.Y - 2))).Tooltip = "Copy current value";
                     }
                 }
                 y += h;
             }
         }
         if (events.Count == 0)
-            D.Text(g, S.History.Count == 0 ? "No history yet — changes and saved baselines will appear here" : "No events match these filters", T.F(19f), T.Muted, tx0 + tw / 2, bodyTop + 60, tw, StringAlignment.Center);
+        {
+            float ecx = tx0 + tw / 2, ey = bodyTop + 70;
+            bool none = S.History.Count == 0;
+            Icons.Draw(g, none ? Ic.History : Ic.Search, ecx, ey, 34, T.Muted, 2f);
+            D.Text(g, none ? "No history yet" : "No events match these filters", T.F(20f, FontStyle.Bold), T.Text, ecx, ey + 44, tw, StringAlignment.Center);
+            D.Text(g, none ? "Changes and saved baselines will appear here." : "Try another component, event type or search.", T.F(17.5f), T.Muted, ecx, ey + 74, tw, StringAlignment.Center);
+            if (!none)
+            {
+                var r = new RectangleF(ecx - 80, ey + 100, 160, 40);
+                D.Box(g, r, D.Mix(T.BtnBg, T.BtnBgHover, H("log:reset")), T.BtnBorder, 7);
+                D.Text(g, "Reset filters", T.F(17.5f), T.Text, ecx, r.Y + 20, 160, StringAlignment.Center);
+                AddHit(r, "log:reset", () => { logSearch.Text = ""; logComponent = "All components"; logEvent = "All events"; Invalidate(); });
+            }
+        }
         g.Clip = clip;
 
         // sticky header
@@ -220,13 +241,13 @@ public partial class Shell
     void ExportLog(string format)
     {
         var mask = S.Settings.MaskExports;
-        string M(string v) => mask ? D.Mask(v) : v;
+        string M(HistoryEvent e, string v) => mask && D.Sensitive(e.Name) ? D.Mask(v) : v;
         var ev = FilteredHistory();
         string content = format switch
         {
             "csv" => "Time,Event,Component,Group,Identifier,Baseline value,Current value,Count\r\n" + string.Join("\r\n", ev.Select(e =>
-                string.Join(",", new[] { e.Time.ToString("yyyy-MM-dd HH:mm:ss", Inv), e.Type, e.Component, e.Group ?? "", e.Name ?? "", M(e.Old) ?? "", M(e.New) ?? "", e.Type == EventTypes.BaselineSaved ? e.Count.ToString() : "" }.Select(Csv)))),
-            "json" => JsonSerializer.Serialize(ev.Select(e => new { time = e.Time, @event = e.Type, component = e.Component, group = e.Group, name = e.Name, baseline = M(e.Old), current = M(e.New), count = e.Count }), new JsonSerializerOptions { WriteIndented = true }),
+                string.Join(",", new[] { e.Time.ToString("yyyy-MM-dd HH:mm:ss", Inv), e.Type, e.Component, e.Group ?? "", e.Name ?? "", M(e, e.Old) ?? "", M(e, e.New) ?? "", e.Type == EventTypes.BaselineSaved ? e.Count.ToString() : "" }.Select(Csv)))),
+            "json" => JsonSerializer.Serialize(ev.Select(e => new { time = e.Time, @event = e.Type, component = e.Component, group = e.Group, name = e.Name, baseline = M(e, e.Old), current = M(e, e.New), count = e.Count }), new JsonSerializerOptions { WriteIndented = true }),
             _ => LogText(ev, mask)
         };
         SaveExport($"hwid_changelog_{DateTime.Now:yyyyMMdd_HHmmss}", format, content);
@@ -234,11 +255,11 @@ public partial class Shell
 
     static string LogText(List<HistoryEvent> ev, bool mask)
     {
-        string M(string v) => mask ? D.Mask(v) : v;
         var sb = new StringBuilder("HWID Checker — change log\r\n\r\n");
         foreach (var e in ev)
         {
             sb.Append($"{e.Time:yyyy-MM-dd HH:mm:ss}  {e.Type,-15} {e.Component,-12} {e.Details}\r\n");
+            string M(string v) => mask && D.Sensitive(e.Name) ? D.Mask(v) : v;
             if (e.IsChange) sb.Append($"      baseline: {M(e.Old) ?? "-"}\r\n      current:  {M(e.New) ?? "-"}\r\n");
         }
         return sb.ToString();

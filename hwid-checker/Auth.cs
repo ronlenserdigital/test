@@ -146,6 +146,16 @@ public static class Auth
         return null;
     }
 
+    public static string RegenerateRecovery(string password, out string code)
+    {
+        code = null;
+        if (Current == null) return "Not signed in.";
+        if (!Verify(password ?? "", Current.Salt, Current.Hash, Current.Iterations)) return "Password is incorrect.";
+        code = NewRecoveryCode(Current);
+        Save();
+        return null;
+    }
+
     public static void SignOut()
     {
         if (Current != null) { Current.SessionHash = null; Save(); }

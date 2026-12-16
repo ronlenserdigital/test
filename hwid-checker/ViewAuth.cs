@@ -1,6 +1,6 @@
 namespace HwidChecker;
 
-public enum AuthMode { Login, Signup, Forgot, Recovery, Change }
+public enum AuthMode { Login, Signup, Forgot, Recovery, Change, NewRecovery }
 
 /// <summary>Sign in / sign up / recovery / change-password screens, drawn in the same style as the rest of the app.</summary>
 public partial class Shell
@@ -71,6 +71,7 @@ public partial class Shell
         AuthMode.Signup => new[] { "a:user", "a:pass", "a:confirm" },
         AuthMode.Forgot => new[] { "a:user", "a:code", "a:new", "a:new2" },
         AuthMode.Change => new[] { "a:cur", "a:new", "a:new2" },
+        AuthMode.NewRecovery => new[] { "a:cur" },
         _ => Array.Empty<string>()
     };
 
@@ -91,6 +92,7 @@ public partial class Shell
                 AuthMode.Signup => Auth.SignUp(user, pass, confirm, out code),
                 AuthMode.Forgot => Auth.ResetWithRecovery(user, rc, n1, n2, out code),
                 AuthMode.Change => Auth.ChangePassword(cur, n1, n2),
+                AuthMode.NewRecovery => Auth.RegenerateRecovery(cur, out code),
                 _ => null
             });
         }
@@ -119,8 +121,14 @@ public partial class Shell
                 ShowAuth(AuthMode.Recovery);
                 break;
             case AuthMode.Change:
-                Navigate(Page.Settings);
+                Page = Page.Settings; Invalidate();
                 Toast("Password changed — other remembered sessions signed out");
+                break;
+            case AuthMode.NewRecovery:
+                recoveryCode = code;
+                recoveryAfterReset = false;
+                returnAfterRecovery = mode;
+                ShowAuth(AuthMode.Recovery);
                 break;
         }
     }
@@ -128,6 +136,13 @@ public partial class Shell
     void FinishRecovery()
     {
         recoveryCode = null;
+        if (returnAfterRecovery == AuthMode.NewRecovery)
+        {
+            foreach (var t in authInputs.Values) t.Visible = false;
+            Page = Page.Settings; Focus(); Invalidate();
+            Toast("New recovery code saved — the old one no longer works");
+            return;
+        }
         CompleteAuth();
         if (recoveryAfterReset) Toast("Password reset");
     }
@@ -153,6 +168,7 @@ public partial class Shell
             AuthMode.Signup => new[] { ("a:user", "Username", false), ("a:pass", "Password", true), ("a:confirm", "Confirm password", true) },
             AuthMode.Forgot => new[] { ("a:user", "Username", false), ("a:code", "Recovery code", false), ("a:new", "New password", true), ("a:new2", "Confirm new password", true) },
             AuthMode.Change => new[] { ("a:cur", "Current password", true), ("a:new", "New password", true), ("a:new2", "Confirm new password", true) },
+            AuthMode.NewRecovery => new[] { ("a:cur", "Current password", true) },
             _ => Array.Empty<(string, string, bool)>()
         };
         bool firstUser = Auth.Users.Count == 0;
@@ -162,6 +178,7 @@ public partial class Shell
             AuthMode.Signup => firstUser ? "Create your account" : "Create account",
             AuthMode.Forgot => "Reset password",
             AuthMode.Change => "Change password",
+            AuthMode.NewRecovery => "New recovery code",
             _ => "Save your recovery code"
         };
         string sub = AuthMode switch
@@ -170,23 +187,24 @@ public partial class Shell
             AuthMode.Signup => firstUser ? "Protect HWID Checker on this PC." : "Add another account on this PC.",
             AuthMode.Forgot => "Use the recovery code from when you signed up.",
             AuthMode.Change => $"Signed in as {Auth.Current?.Username}.",
+            AuthMode.NewRecovery => "Confirm your password. Your old code stops working.",
             _ => "You'll need it if you forget your password."
         };
 
         // card geometry
         float cw = 500, pad = 44;
-        bool hasFooter = AuthMode is AuthMode.Login or AuthMode.Forgot or AuthMode.Change || AuthMode == AuthMode.Signup && !firstUser;
+        bool hasFooter = AuthMode is AuthMode.Login or AuthMode.Forgot or AuthMode.Change or AuthMode.NewRecovery || AuthMode == AuthMode.Signup && !firstUser;
         float extra = AuthMode switch { AuthMode.Login => 46, AuthMode.Signup => 72, AuthMode.Recovery => 182, _ => 0 };
         float ch = 208 + fields.Length * 96 + extra + (authError != null || authInfo != null ? 58 : 0) + 50 + (hasFooter ? 30 + 34 : 0) + 40;
         float cx = (LW - cw) / 2;
         float cy0 = Math.Max(TitleH + 24, TitleH + (LH - TitleH - ch) / 2);
         var card = new RectangleF(cx, cy0, cw, ch);
         using (var sp = D.Round(new RectangleF(card.X - 1, card.Y + 6, card.Width + 2, card.Height + 4), 14))
-        using (var sb = new SolidBrush(Color.FromArgb(90, 0, 0, 0))) g.FillPath(sb, sp);
+        using (var sb = new SolidBrush(T.P.Shadow)) g.FillPath(sb, sp);
         D.Box(g, card, T.Sidebar, T.SidebarBorder, 14);
 
         float x = cx + pad, w = cw - pad * 2, y = cy0 + 40;
-        Icons.Draw(g, Ic.Logo, x + 20, y + 18, 38, T.Blue, 2.2f);
+        Icons.Logo(g, x + 20, y + 18, 40, 2.2f);
         D.Text(g, "HWID Checker", T.F(17f, FontStyle.Bold), T.Muted, x + 52, y + 18);
         y += 62;
         D.Text(g, title, T.F(30f, FontStyle.Bold), T.Text, x, y + 16, w);
@@ -202,7 +220,7 @@ public partial class Shell
             var t = AuthInput(id, pw);
             t.TabIndex = tab++;
             bool focus = t.Focused;
-            D.Box(g, box, T.InputBg, focus ? T.InputBorderFocus : Hover("f:" + id) ? Color.FromArgb(0x63, 0x69, 0x73) : T.InputBorder, 8);
+            D.Box(g, box, T.InputBg, focus ? T.InputBorderFocus : D.Mix(T.InputBorder, T.P.InputBorderHover, H("f:" + id)), 8);
             if (id == "a:user") Icons.Draw(g, Ic.Identifiers, box.X + 24, box.Y + 24, 20, T.Muted, 1.6f);
             else if (id == "a:code") Icons.Draw(g, Ic.Shield, box.X + 24, box.Y + 24, 20, T.Muted, 1.6f);
             else DrawLock(g, box.X + 24, box.Y + 24);
@@ -224,10 +242,10 @@ public partial class Shell
             D.Box(g, box, T.AmberCard, T.AmberCardBorder, 8);
             D.Text(g, recoveryCode ?? "", T.Mono(26f), T.Amber, box.X + 24, box.Y + box.Height / 2, w - 90);
             var cr = new RectangleF(box.Right - 54, box.Y + 19, 38, 38);
-            if (Hover("rc:copy")) D.Fill(g, cr, Color.FromArgb(40, 255, 255, 255), 6);
+            if (H("rc:copy") > 0) D.Fill(g, cr, D.Alpha(T.P.IsDark ? Color.White : Color.Black, (int)(30 * H("rc:copy"))), 6);
             Icons.Draw(g, Ic.Copy, cr.X + 19, cr.Y + 19, 24, T.Amber, 1.7f);
             var code = recoveryCode;
-            AddHit(cr, "rc:copy", () => CopyText(code, "Recovery code copied"));
+            AddHit(cr, "rc:copy", () => CopyText(code, null, new PointF(cr.X + 19, cr.Y - 2))).Tooltip = "Copy recovery code";
             y += 86;
             D.Text(g, "Write it down or store it in a password manager.", T.F(16f), T.Text2, x, y + 4, w);
             D.Text(g, "Anyone with this code can reset your password.", T.F(16f), T.Muted, x, y + 30, w);
@@ -237,7 +255,7 @@ public partial class Shell
         if (AuthMode is AuthMode.Login or AuthMode.Signup)
         {
             var tg = new RectangleF(x, y - 2, 44, 24);
-            D.Toggle(g, tg, rememberChoice, Hover("a:remember"));
+            D.Toggle(g, tg, rememberChoice, H("a:remember"));
             D.Text(g, "Keep me signed in", T.F(16.5f), T.Text2, x + 56, y + 10);
             AddHit(new RectangleF(x - 4, y - 6, 210, 32), "a:remember", () => { rememberChoice = !rememberChoice; Invalidate(); });
             if (AuthMode == AuthMode.Login)
@@ -249,8 +267,8 @@ public partial class Shell
         {
             bool err = authError != null;
             var mr = new RectangleF(x, y - 4, w, 46);
-            D.Box(g, mr, err ? Color.FromArgb(0x2c, 0x16, 0x18) : Color.FromArgb(0x16, 0x22, 0x33), err ? Color.FromArgb(0x7a, 0x34, 0x38) : Color.FromArgb(0x2f, 0x4f, 0x7d), 8);
-            Icons.Draw(g, err ? Ic.Shield : Ic.Clock, mr.X + 22, mr.Y + 23, 20, err ? T.Danger : T.Blue, 1.7f);
+            D.Box(g, mr, err ? T.P.ErrorBg : T.P.InfoBg, err ? T.P.ErrorBorder : T.P.InfoBorder, 8);
+            Icons.Draw(g, err ? Ic.Info : Ic.Lock, mr.X + 22, mr.Y + 23, 20, err ? T.Danger : T.P.Cyan, 1.7f);
             D.Text(g, authError ?? authInfo, T.F(16f), T.Text, mr.X + 42, mr.Y + 23, mr.Width - 54);
             y += 58;
         }
@@ -261,11 +279,11 @@ public partial class Shell
             AuthMode.Signup => authBusy ? "Creating account…" : "Create account",
             AuthMode.Forgot => authBusy ? "Resetting…" : "Reset password",
             AuthMode.Change => authBusy ? "Updating…" : "Update password",
+            AuthMode.NewRecovery => authBusy ? "Generating…" : "Generate new code",
             _ => "I've saved it — continue"
         };
         var br = new RectangleF(x, y, w, 50);
-        var hov = Hover("a:submit");
-        D.Fill(g, br, authBusy ? Color.FromArgb(0x2a, 0x4a, 0x86) : hov ? T.PrimaryHover : T.Primary, 8);
+        D.Fill(g, br, authBusy ? D.Mix(T.Primary, T.Main, 0.35f) : D.Mix(T.Primary, T.PrimaryHover, H("a:submit")), 8);
         D.Text(g, btn, T.F(18.5f, FontStyle.Bold), Color.White, x + w / 2, y + 25, w, StringAlignment.Center);
         AddHit(br, "a:submit", SubmitAuth);
         y += 50 + 30;
@@ -284,7 +302,8 @@ public partial class Shell
                 FooterLink(g, "Remembered it?", "Back to sign in", fy, "a:tologin", () => ShowAuth(AuthMode.Login));
                 break;
             case AuthMode.Change:
-                FooterLink(g, "", "Cancel", fy, "a:cancel", () => Navigate(Page.Settings));
+            case AuthMode.NewRecovery:
+                FooterLink(g, "", "Cancel", fy, "a:cancel", () => { foreach (var t in authInputs.Values) t.Visible = false; Page = Page.Settings; Focus(); Invalidate(); });
                 break;
         }
 
@@ -307,8 +326,8 @@ public partial class Shell
         float w = D.W(text, f);
         float lx = align == StringAlignment.Far ? x - w : x;
         var hov = Hover(id);
-        D.Text(g, text, f, hov ? Color.FromArgb(0x8a, 0xb6, 0xff) : T.Blue, lx, cy);
-        if (hov) D.HLine(g, lx, lx + w, cy + 11, Color.FromArgb(0x8a, 0xb6, 0xff));
+        D.Text(g, text, f, hov ? T.P.LinkHover : T.P.Link, lx, cy);
+        if (hov) D.HLine(g, lx, lx + w, cy + 11, T.P.LinkHover);
         AddHit(new RectangleF(lx - 4, cy - 14, w + 8, 28), id, click);
     }
 

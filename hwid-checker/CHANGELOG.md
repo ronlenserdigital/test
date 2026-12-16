@@ -1,0 +1,72 @@
+# HWID Checker — Changelog
+
+## 1.0.0 (December 2026)
+
+**Brand**
+- Two-tone stacked-layer logo (cyan top layer, blue lower layers) used in the title bar, sign-in screens and About.
+- Multi-resolution Windows icon `app.ico` (16–256 px, heavier strokes at small sizes) embedded in the exe; also used for the taskbar and tray.
+- Version, build stamp and architecture read from the assembly. Developer/copyright line and support link are empty until provided (`AppInfo.cs`).
+
+**Icons**
+- Distinct component icons: BIOS ROM chip, circuit board, CPU, dual-fan GPU, storage, Wi-Fi, widescreen monitor, desktop tower. Used in the sidebar, group headers and changed rows.
+
+**Design system**
+- All colours live in `Theme.cs` (dark and light palettes). Accents: primary #2563EB, cyan #38BDF8, success #34D399, changed #FBBF24, new #60A5FA, removed #F87171, unavailable #94A3B8.
+- Unchanged rows stay neutral. Status colour is used only for New, Changed and Removed items.
+
+**Sidebar**
+- The primary page keeps its filled blue selection. Components, Help and Settings use a navy background with a 3 px blue indicator.
+- Hover fades of about 135 ms.
+- New Help & support item above Settings.
+
+**Help & support (new)**
+- Searchable FAQ with 7 questions.
+- Diagnostic summary that excludes identifiers, fingerprints, account and machine names, and file paths.
+- Troubleshooting guide.
+- About section with release notes.
+- Bug and feature rows appear only once a support link is configured.
+
+**Settings**
+- Sections: Account & security, General, Monitoring, Appearance, Privacy.
+- New options:
+  - Launch with Windows (scheduled task) and minimise to tray.
+  - Remember window placement.
+  - Desktop notifications.
+  - Dark, light or system theme; compact density; interface scaling; reduced motion.
+  - Mask sensitive identifiers on screen.
+  - Clipboard auto-clear.
+  - New recovery code.
+  - Clear history (asks for confirmation).
+
+**Comparison table**
+- Current and Baseline columns always have equal widths.
+- Monospace truncation is by character count, so matching values cut at the same character. Both columns reserve the same copy slot.
+- Changed characters are highlighted, including a highlighted "…" when the difference is past the cut.
+- Draggable column dividers (double-click to reset). Expand all / Collapse all.
+- Rows can be selected with Up/Down. Enter opens a details dialog with the full values; Ctrl+C copies the selected value.
+- Right-click menus on rows, groups and change-log entries.
+- Tooltips show full values; empty states offer actions.
+- "Removed" replaces "Missing", and blank values show as "Unavailable".
+
+**Interaction**
+- In-app confirmation dialogs replace Windows message boxes, including before overwriting the baseline.
+- A "Copied!" bubble appears at the copy button.
+- The refresh icon rotates while scanning; the Rescan and Scanning buttons are the same width.
+- Keyboard focus rings: Tab, Shift+Tab, Enter and Space.
+- Shortcuts:
+
+  | Shortcut | Action |
+  | --- | --- |
+  | Ctrl+K | Search |
+  | F5 | Rescan |
+  | Ctrl+C | Copy selected value |
+  | Ctrl+E | Export |
+  | Ctrl+S | Save baseline |
+  | Ctrl+, | Settings |
+  | F1 | Help |
+  | Esc | Close menu or dialog |
+
+**Engine**
+- Collector records WMI errors (class name and error code only) for the diagnostic summary.
+- The animation timer runs only while something is moving. Repaints happen only on hover or row changes.
+- Hardware collection is unchanged and remains read-only.

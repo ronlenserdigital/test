@@ -12,32 +12,41 @@ public class MainForm : Form
     readonly float fit = 1f;
     bool scanning;
 
+    float dpiScale = 1f;
+    readonly bool startMinimized = Environment.GetCommandLineArgs().Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
+    NotifyIcon tray;
+    string appliedTheme;
+    bool appliedStartup;
+
     public MainForm()
     {
-        Text = "HWID Checker";
+        Text = AppInfo.Name;
         AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.Sizable;
-        BackColor = T.Main;
         DoubleBuffered = true;
         StartPosition = FormStartPosition.Manual;
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
         bool qc = Qc.Load(state);
         if (!qc) { state.Load(); Auth.Load(); }
         else Auth.Persist = false;
+        ApplyTheme(force: true);
+        BackColor = T.Main;
 
         shell = new Shell(state) { Dock = DockStyle.Fill };
         Controls.Add(shell);
 
         // proportional zoom: DPI scale, reduced if the 1585×992 design would not fit the screen
-        float dpi = DeviceDpi / 96f;
+        dpiScale = DeviceDpi / 96f;
         var wa = Screen.FromPoint(Cursor.Position).WorkingArea;
-        fit = Math.Min(1f, Math.Min(wa.Width * 0.96f / (1585 * dpi), wa.Height * 0.94f / (992 * dpi)));
-        if (qc && Qc.Zoom > 0) { fit = Qc.Zoom / dpi; }
-        shell.Z = dpi * fit;
+        fit = Math.Min(1f, Math.Min(wa.Width * 0.96f / (1585 * dpiScale), wa.Height * 0.94f / (992 * dpiScale)));
+        if (qc && Qc.Zoom > 0) { fit = Qc.Zoom / dpiScale; }
+        shell.Z = ZoomFor(dpiScale);
         MinimumSize = new Size((int)(1060 * shell.Z), (int)(660 * shell.Z));
         var size = new Size((int)Math.Round(1585 * shell.Z), (int)Math.Round(992 * shell.Z));
         Size = size;
         Location = qc ? new Point(0, 0) : new Point(wa.X + (wa.Width - size.Width) / 2, wa.Y + (wa.Height - size.Height) / 2);
+        if (!qc) RestoreWindow();
 
         shell.MinimizeRequested = () => WindowState = FormWindowState.Minimized;
         shell.MaximizeRequested = () => WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
@@ -47,6 +56,7 @@ public class MainForm : Form
         shell.SettingsChanged = OnSettingsChanged;
         shell.BaselineRequested = SaveBaseline;
         shell.ClearHistoryRequested = ClearHistory;
+        shell.ClipboardCopied = ScheduleClipboardClear;
 
         shell.AuthCompleted = () => _ = StartMonitoring();
         shell.SignedOut = () => { };
@@ -69,12 +79,27 @@ public class MainForm : Form
             ApplyDarkFrame();
             ActiveControl = shell;
             if (qc) return;
+            UpdateTray();
+            appliedStartup = Startup.IsEnabled();
+            if (state.Settings.LaunchWithWindows != appliedStartup) { state.Settings.LaunchWithWindows = appliedStartup; Store.SaveSettings(state.Settings); }
+            if (startMinimized) { if (state.Settings.MinimizeToTray) HideToTray(); else WindowState = FormWindowState.Minimized; }
             if (shell.Page == Page.Auth) shell.FocusAuth();
             if (Auth.Current != null) await StartMonitoring();
         };
-        DpiChanged += (_, e) => { shell.Z = e.DeviceDpiNew / 96f * fit; shell.Invalidate(); };
-        Resize += (_, _) => shell.Invalidate();
+        DpiChanged += (_, e) => { dpiScale = e.DeviceDpiNew / 96f; shell.Z = ZoomFor(dpiScale); shell.Invalidate(); };
+        Resize += (_, _) =>
+        {
+            if (WindowState == FormWindowState.Minimized && state.Settings.MinimizeToTray && !Qc.Active) HideToTray();
+            shell.Invalidate();
+        };
+        FormClosing += (_, _) => { SaveWindow(); if (tray != null) tray.Visible = false; };
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += (_, e) =>
+        {
+            if (state.Settings.Theme == "system") BeginInvoke(() => { ApplyTheme(); shell.ApplyTheme(); ApplyDarkFrame(); });
+        };
     }
+
+    float ZoomFor(float dpi) => state.Settings.Scale > 0 ? dpi * fit * state.Settings.Scale / 100f : dpi * fit;
 
     readonly System.Windows.Forms.Timer lockTimer = new() { Interval = 15000 };
     bool started;
@@ -92,48 +117,171 @@ public class MainForm : Form
     void ApplyTimer()
     {
         timer.Interval = Math.Max(1, state.Settings.IntervalSeconds) * 1000;
-        timer.Enabled = state.Settings.LiveMonitoring;
+        timer.Enabled = state.Settings.LiveMonitoring && started;
     }
 
+    // ------------------------------------------------------------------ settings side effects
     void OnSettingsChanged()
     {
         if (state.Persist) Store.SaveSettings(state.Settings);
         if (state.Persist) Store.SaveHistory(state.Prune());
-        if (!Qc.Active) ApplyTimer();
+        if (Qc.Active) { ApplyTheme(); shell.ApplyTheme(); shell.Invalidate(); return; }
+        ApplyTimer();
+        ApplyTheme();
+        shell.ApplyTheme();
+        ApplyDarkFrame();
+        var z = ZoomFor(dpiScale);
+        if (Math.Abs(z - shell.Z) > 0.001f) { shell.Z = z; MinimumSize = new Size((int)(1060 * z), (int)(660 * z)); }
+        UpdateTray();
+        if (state.Settings.LaunchWithWindows != appliedStartup)
+        {
+            var want = state.Settings.LaunchWithWindows;
+            Task.Run(() => Startup.Set(want)).ContinueWith(t => BeginInvoke(() =>
+            {
+                appliedStartup = Startup.IsEnabled();
+                if (appliedStartup != want) { state.Settings.LaunchWithWindows = appliedStartup; Store.SaveSettings(state.Settings); shell.Toast("Couldn't change the startup task"); }
+                shell.Invalidate();
+            }));
+        }
         shell.Invalidate();
     }
 
+    void ApplyTheme(bool force = false)
+    {
+        var t = state.Settings.Theme == "system" ? (SystemUsesLight() ? "light" : "dark") : state.Settings.Theme;
+        if (!force && t == appliedTheme) return;
+        appliedTheme = t;
+        T.P = t == "light" ? Palette.Light : Palette.Dark;
+        BackColor = T.Main;
+    }
+
+    static bool SystemUsesLight()
+    {
+        try
+        {
+            using var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            return k?.GetValue("AppsUseLightTheme") is int v && v == 1;
+        }
+        catch { return false; }
+    }
+
+    // ------------------------------------------------------------------ tray + notifications
+    void UpdateTray()
+    {
+        bool need = state.Settings.MinimizeToTray || state.Settings.Notifications;
+        if (need && tray == null)
+        {
+            tray = new NotifyIcon { Icon = Icon, Text = AppInfo.Name };
+            var menu = new ContextMenuStrip();
+            menu.Items.Add("Open HWID Checker", null, (_, _) => RestoreFromTray());
+            menu.Items.Add("Rescan now", null, (_, _) => _ = Scan());
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Exit", null, (_, _) => { tray.Visible = false; Close(); });
+            tray.ContextMenuStrip = menu;
+            tray.DoubleClick += (_, _) => RestoreFromTray();
+            tray.BalloonTipClicked += (_, _) => { RestoreFromTray(); shell.Navigate(Page.ChangeLog); };
+        }
+        if (tray != null) tray.Visible = need;
+    }
+
+    void HideToTray()
+    {
+        UpdateTray();
+        if (tray == null) return;
+        Hide();
+        ShowInTaskbar = false;
+    }
+
+    void RestoreFromTray()
+    {
+        ShowInTaskbar = true;
+        Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Activate();
+    }
+
+    void Notify(List<HistoryEvent> ev)
+    {
+        var changes = ev.Where(e => e.IsChange && e.Type != EventTypes.Restored).ToList();
+        if (!state.Settings.Notifications || changes.Count == 0 || tray == null) return;
+        var first = changes[0];
+        var title = changes.Count == 1 ? $"Hardware identifier {first.Type.ToLowerInvariant()}" : $"{changes.Count} hardware identifiers changed";
+        var body = changes.Count == 1 ? $"{first.Component} · {first.Group} · {first.Name}" : string.Join(", ", changes.Select(c => c.Component).Distinct()) + " — open HWID Checker for details.";
+        tray.ShowBalloonTip(5000, title, body, ToolTipIcon.Warning);
+    }
+
+    // ------------------------------------------------------------------ clipboard auto-clear
+    void ScheduleClipboardClear(string copied)
+    {
+        int secs = state.Settings.ClipboardClearSeconds;
+        if (secs <= 0 || string.IsNullOrEmpty(copied)) return;
+        var t = new System.Windows.Forms.Timer { Interval = secs * 1000 };
+        t.Tick += (_, _) =>
+        {
+            t.Stop(); t.Dispose();
+            try { if (Clipboard.ContainsText() && Clipboard.GetText() == copied) Clipboard.Clear(); } catch { }
+        };
+        t.Start();
+    }
+
+    // ------------------------------------------------------------------ window placement
+    void RestoreWindow()
+    {
+        var s = state.Settings;
+        if (!s.RememberWindow || s.WindowW <= 0 || s.WindowH <= 0) return;
+        var r = new Rectangle(s.WindowX, s.WindowY, s.WindowW, s.WindowH);
+        if (!Screen.AllScreens.Any(sc => sc.WorkingArea.IntersectsWith(r) && Rectangle.Intersect(sc.WorkingArea, r).Width > 200)) return;
+        Bounds = r;
+        if (s.WindowMaximized) WindowState = FormWindowState.Maximized;
+    }
+
+    void SaveWindow()
+    {
+        if (Qc.Active || !state.Settings.RememberWindow) return;
+        var b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+        var s = state.Settings;
+        s.WindowX = b.X; s.WindowY = b.Y; s.WindowW = b.Width; s.WindowH = b.Height; s.WindowMaximized = WindowState == FormWindowState.Maximized;
+        Store.SaveSettings(s);
+    }
+
+    // ------------------------------------------------------------------ scanning
     async Task Scan()
     {
         if (scanning || Qc.Active) return;
-        scanning = shell.Scanning = true;
-        shell.Invalidate();
+        scanning = true;
+        shell.SetScanning(true);
         try
         {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             var items = await Task.Run(Collector.Collect);
-            state.ApplyScan(items, DateTime.Now);
+            state.LastScanMs = sw.ElapsedMilliseconds;
+            state.ScanErrors = Collector.LastErrors;
+            var ev = state.ApplyScan(items, DateTime.Now);
+            Notify(ev);
         }
-        catch (Exception ex) { shell.Toast("Scan failed: " + ex.Message); }
-        finally { scanning = shell.Scanning = false; shell.Invalidate(); }
+        catch (Exception ex) { shell.Toast("Scan failed: " + ex.GetType().Name); }
+        finally { scanning = false; shell.SetScanning(false); }
     }
 
     void SaveBaseline()
     {
         if (state.Current.Count == 0) { shell.Toast("Nothing scanned yet"); return; }
-        var r = MessageBox.Show(this, "Replace the baseline with the current values?\nFuture scans will be compared against these.", "Save baseline",
-            MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-        if (r != DialogResult.Yes) return;
-        state.SaveBaseline(DateTime.Now);
-        shell.Toast("Baseline saved");
-        shell.Invalidate();
+        var changed = state.ChangeCount;
+        shell.Confirm("Replace the baseline?",
+            (state.Baseline == null ? "" : $"The baseline saved {state.Baseline.Saved:MMM d, h:mm tt} will be replaced. ") +
+            (changed > 0 ? $"The {changed} current difference{(changed == 1 ? "" : "s")} will be accepted as the new normal. " : "") +
+            "Future scans compare against these values. The previous baseline is kept as a backup file.",
+            "Save baseline", () =>
+            {
+                state.SaveBaseline(DateTime.Now);
+                shell.Toast("Baseline saved");
+            }, false, Ic.Doc);
     }
 
     void ClearHistory()
     {
-        if (MessageBox.Show(this, "Delete all change history entries?", "Clear change history", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
-        state.ClearHistory();
-        shell.Toast("History cleared");
-        shell.Invalidate();
+        shell.Confirm("Clear change history?", $"All {state.History.Count} history entries on this PC will be deleted. This can't be undone. Your baseline is not affected.",
+            "Clear history", () => { state.ClearHistory(); shell.Toast("History cleared"); }, true, Ic.Trash);
     }
 
     // ------------------------------------------------------------------ borderless window plumbing
@@ -156,9 +304,9 @@ public class MainForm : Form
     {
         try
         {
-            int on = 1; DwmSetWindowAttribute(Handle, 20, ref on, 4);           // immersive dark mode
+            int on = T.P.IsDark ? 1 : 0; DwmSetWindowAttribute(Handle, 20, ref on, 4); // immersive dark mode
             int round = 2; DwmSetWindowAttribute(Handle, 33, ref round, 4);     // rounded corners (Win 11)
-            int border = 0x002b2622; DwmSetWindowAttribute(Handle, 34, ref border, 4); // border colour (COLORREF BGR)
+            var bc = T.P.SidebarBorder; int border = bc.R | bc.G << 8 | bc.B << 16; DwmSetWindowAttribute(Handle, 34, ref border, 4); // border colour (COLORREF BGR)
         }
         catch { }
     }
@@ -246,8 +394,39 @@ static class Qc
         Auth.Current = new UserAccount { Username = "preview" };
         if (page.StartsWith("auth-")) { shell.ShowAuth(Enum.Parse<AuthMode>(page[5..], true)); return; }
         if (page == "log") shell.Navigate(Page.ChangeLog);
+        else if (page == "help") shell.Navigate(Page.Help);
         else if (page == "settings") shell.Navigate(Page.Settings);
         else shell.Navigate(Page.Identifiers, page);
 #endif
+    }
+}
+
+/// <summary>Launch at sign-in via Task Scheduler (a Run key can't start an app that requires elevation).</summary>
+static class Startup
+{
+    const string TaskName = "HWID Checker";
+
+    static int Schtasks(string args)
+    {
+        try
+        {
+            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("schtasks.exe", args)
+            { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true });
+            p.WaitForExit(10000);
+            return p.ExitCode;
+        }
+        catch { return -1; }
+    }
+
+    public static bool IsEnabled() => Schtasks($"/Query /TN \"{TaskName}\"") == 0;
+
+    public static void Set(bool on)
+    {
+        if (on)
+        {
+            var exe = Environment.ProcessPath ?? Application.ExecutablePath;
+            Schtasks($"/Create /F /TN \"{TaskName}\" /SC ONLOGON /RL HIGHEST /TR \"\\\"{exe}\\\" --minimized\"");
+        }
+        else Schtasks($"/Delete /F /TN \"{TaskName}\"");
     }
 }

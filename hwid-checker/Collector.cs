@@ -16,8 +16,13 @@ public static class Collector
 
     const string Cimv2 = @"root\CIMV2";
 
+    /// <summary>Errors from the last scan: WMI class + error kind only (never values, names or paths).</summary>
+    public static List<string> LastErrors = new();
+    [ThreadStatic] static List<string> errors;
+
     public static List<HwItem> Collect()
     {
+        errors = new List<string>();
         var items = new List<HwItem>();
         void Add(string comp, string group, string name, object val)
         {
@@ -240,6 +245,7 @@ public static class Collector
         if (!string.IsNullOrWhiteSpace(ek) && !ek.Contains("Exception") && !ek.Contains("not recognized"))
             Add("System", "TPM", "Endorsement key hash", ek);
 
+        LastErrors = errors;
         return items;
     }
 
@@ -326,7 +332,13 @@ public static class Collector
             s.Options.Timeout = TimeSpan.FromSeconds(10);
             foreach (var o in s.Get()) list.Add(o);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            var from = wql.IndexOf(" FROM ", StringComparison.OrdinalIgnoreCase);
+            var cls = from < 0 ? "query" : wql[(from + 6)..].Split(' ')[0];
+            var kind = ex is ManagementException me ? me.ErrorCode.ToString() : ex.GetType().Name;
+            errors?.Add($"{cls}: {kind}");
+        }
         return list;
     }
 
