@@ -1,9 +1,9 @@
 # HWID Checker — Changelog
 
 ## 1.1.0 (December 2026)
-- Automatic updates from GitHub Releases. HWID Checker checks at launch and every 6 hours, downloads in the background, and installs when it next starts. You can also choose "Restart and update".
-- Every download is checked against its published SHA-256 checksum and must be a Windows executable. Anything that doesn't match is discarded. If an install fails, the old version is restored.
-- Patch notes appear in the update dialog (from the GitHub release text) and once after an update ("What's new").
+- Automatic updates from the public `hwid-checker-releases` repo via `latest.json`. HWID Checker checks at launch and every 6 hours, downloads in the background, and installs when it next starts. You can also choose "Restart and update".
+- Every download is checked against the SHA-256 in `latest.json` and must be a Windows executable. Anything that doesn't match is discarded. If an install fails, the old version is restored.
+- Patch notes appear in the update dialog (from `latest.json`) and once after an update ("What's new").
 - A title-bar indicator shows when an update is available, downloading or ready.
 - New in Settings › General: update status, Check now, and "Download updates automatically".
 - Developer attribution added to About and to the file properties.

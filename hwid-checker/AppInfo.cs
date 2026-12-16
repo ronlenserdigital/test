@@ -12,8 +12,8 @@ public static class AppInfo
     public const string Developer = "Ron Lenser Digital";
     /// <summary>Where "Report a bug" / "Request a feature" go (https:// or mailto:). Those rows are hidden while empty.</summary>
     public const string SupportUrl = "";
-    /// <summary>GitHub "owner/repo" whose Releases deliver updates (public repo). Empty disables updates.</summary>
-    public const string UpdateRepo = "ronlenserdigital/hwid-checker";
+    /// <summary>Public GitHub "owner/repo" holding latest.json and release files (no source). Empty disables updates.</summary>
+    public const string UpdateRepo = "ronlenserdigital/hwid-checker-releases";
 
     static readonly Assembly Asm = typeof(AppInfo).Assembly;
     public static string Version

@@ -8,13 +8,12 @@ namespace HwidChecker;
 public enum UpdateState { Disabled, Idle, Checking, UpToDate, Available, Downloading, Ready, Error }
 
 /// <summary>
-/// Automatic updates from GitHub Releases (AppInfo.UpdateRepo).
-/// A release must contain HWIDChecker.exe and HWIDChecker.exe.sha256; an update is only installed if the
-/// downloaded file's SHA-256 matches. Install = rename the running exe aside, put the new one in place, relaunch.
+/// Automatic updates from the public releases repo (AppInfo.UpdateRepo): latest.json names the version, download URL,
+/// SHA-256 and patch notes. An update is only installed if the downloaded file's SHA-256 matches and it is a Windows exe.
+/// Install = rename the running exe aside, put the new one in place, relaunch.
 /// </summary>
 public static class Updater
 {
-    public const string ExeAsset = "HWIDChecker.exe", ShaAsset = "HWIDChecker.exe.sha256";
 
     public static UpdateState State = UpdateState.Idle;
     public static string LatestVersion, Notes, Error, ReadyPath;
@@ -23,7 +22,7 @@ public static class Updater
     public static DateTime? LastCheck;
     public static event Action Changed;
 
-    static string assetUrl, shaUrl;
+    static string assetUrl, expectedSha;
     static readonly HttpClient http = MakeClient();
     static string Dir => Path.Combine(Store.Dir, "updates");
     static bool busy;
@@ -37,7 +36,7 @@ public static class Updater
     }
 
     public static bool Enabled => AppInfo.UpdateRepo.Length > 0;
-    internal static string ApiBase = "https://api.github.com"; // overridable for tests
+    internal static string ManifestBase = "https://raw.githubusercontent.com"; // overridable for tests
 
     static void Set(UpdateState s) { State = s; Changed?.Invoke(); }
 
@@ -47,7 +46,11 @@ public static class Updater
         return P(a).CompareTo(P(b));
     }
 
-    /// <summary>Checks the latest release; optionally downloads it straight away.</summary>
+    /// <summary>
+    /// Reads the update manifest (latest.json in the public releases repo):
+    /// { "version": "1.2.0", "url": "https://…/HWIDChecker.exe", "sha256": "…", "size": 123, "notes": "markdown" }
+    /// and optionally downloads the update straight away.
+    /// </summary>
     public static async Task CheckAsync(bool autoDownload)
     {
         if (!Enabled) { Set(UpdateState.Disabled); return; }
@@ -56,22 +59,19 @@ public static class Updater
         Set(UpdateState.Checking);
         try
         {
-            var json = await http.GetStringAsync($"{ApiBase}/repos/{AppInfo.UpdateRepo}/releases/latest");
+            var json = await http.GetStringAsync($"{ManifestBase}/{AppInfo.UpdateRepo}/main/latest.json?t={DateTime.UtcNow.Ticks / TimeSpan.TicksPerMinute}");
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
-            var tag = root.GetProperty("tag_name").GetString();
+            var version = root.GetProperty("version").GetString();
             LastCheck = DateTime.Now;
-            assetUrl = shaUrl = null;
-            foreach (var a in root.GetProperty("assets").EnumerateArray())
-            {
-                var name = a.GetProperty("name").GetString();
-                if (string.Equals(name, ExeAsset, StringComparison.OrdinalIgnoreCase)) { assetUrl = a.GetProperty("browser_download_url").GetString(); Size = a.GetProperty("size").GetInt64(); }
-                if (string.Equals(name, ShaAsset, StringComparison.OrdinalIgnoreCase)) shaUrl = a.GetProperty("browser_download_url").GetString();
-            }
-            if (Compare(tag, AppInfo.Version) <= 0) { busy = false; Set(UpdateState.UpToDate); return; }
-            LatestVersion = tag.TrimStart('v', 'V');
-            Notes = root.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "";
-            if (assetUrl == null || shaUrl == null) { Error = "The new release is missing its download or checksum file."; busy = false; Set(UpdateState.Error); return; }
+            assetUrl = root.TryGetProperty("url", out var u) ? u.GetString() : null;
+            expectedSha = root.TryGetProperty("sha256", out var h) ? h.GetString()?.Trim().ToLowerInvariant() : null;
+            Size = root.TryGetProperty("size", out var z) && z.ValueKind == JsonValueKind.Number ? z.GetInt64() : 0;
+            if (Compare(version, AppInfo.Version) <= 0) { busy = false; Set(UpdateState.UpToDate); return; }
+            LatestVersion = version.TrimStart('v', 'V');
+            Notes = root.TryGetProperty("notes", out var n) ? n.GetString() ?? "" : "";
+            if (string.IsNullOrEmpty(assetUrl) || expectedSha?.Length != 64 || !assetUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && !assetUrl.StartsWith(ManifestBase))
+            { Error = "The new version is missing its download link or checksum."; busy = false; Set(UpdateState.Error); return; }
             var pending = PendingFor(LatestVersion);
             if (pending != null) { ReadyPath = pending; busy = false; Set(UpdateState.Ready); return; }
             busy = false;
@@ -89,7 +89,7 @@ public static class Updater
     /// <summary>Downloads to %LOCALAPPDATA%\HWIDChecker\updates and verifies SHA-256 before marking it ready.</summary>
     public static async Task DownloadAsync()
     {
-        if (busy || assetUrl == null || shaUrl == null) return;
+        if (busy || assetUrl == null || expectedSha == null) return;
         busy = true;
         Percent = 0;
         Set(UpdateState.Downloading);
@@ -97,8 +97,7 @@ public static class Updater
         try
         {
             Directory.CreateDirectory(Dir);
-            var expected = (await http.GetStringAsync(shaUrl)).Trim().Split(' ', '\t', '\r', '\n')[0].ToLowerInvariant();
-            if (expected.Length != 64) throw new InvalidDataException("Bad checksum file");
+            var expected = expectedSha;
             using (var resp = await http.GetAsync(assetUrl, HttpCompletionOption.ResponseHeadersRead))
             {
                 resp.EnsureSuccessStatusCode();
