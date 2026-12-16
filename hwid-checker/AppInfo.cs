@@ -9,7 +9,7 @@ public static class AppInfo
     public const string Name = "HWID Checker";
 
     /// <summary>Developer / copyright line for the About section. Left empty until provided — nothing is shown when empty.</summary>
-    public const string Developer = "";
+    public const string Developer = "Ron Lenser Digital";
     /// <summary>Where "Report a bug" / "Request a feature" go (https:// or mailto:). Those rows are hidden while empty.</summary>
     public const string SupportUrl = "";
 
