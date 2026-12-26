@@ -50,6 +50,7 @@ $NoTextRx = '(?i)[\\/](node_modules|User Data|Firefox[\\/]Profiles|WinSxS)([\\/]
 
 $SelfPaths = @($PSCommandPath)
 try { $SelfPaths += [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName } catch {}
+if ($env:RRC_LAUNCHER) { $SelfPaths += $env:RRC_LAUNCHER }   # GameCleanup.exe that launched this script
 $SelfPaths = @($SelfPaths | Where-Object { $_ })
 
 $Protected = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
