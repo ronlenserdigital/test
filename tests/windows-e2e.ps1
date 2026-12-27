@@ -72,10 +72,13 @@ function global:Read-Host([string]$Prompt) {
 function Run-Cleaner([string]$Title, $Map) {
     $global:Answers = $Map; $sw = [Diagnostics.Stopwatch]::StartNew()
     Write-Host "`n################ $Title"
-    $all = @(& $script *>&1)
-    $text = ($all | ForEach-Object { if ($_ -is [Management.Automation.ErrorRecord]) { "!!ERROR $_ at $($_.InvocationInfo.ScriptLineNumber): $($_.InvocationInfo.Line.Trim())" } else { "$_" } }) -join "`n"
-    Write-Host $text; Write-Host "################ $Title took $([int]$sw.Elapsed.TotalSeconds) s"
-    $text
+    $all = New-Object System.Collections.Generic.List[string]
+    & $script *>&1 | ForEach-Object {
+        $line = if ($_ -is [Management.Automation.ErrorRecord]) { "!!ERROR $_ at $($_.InvocationInfo.ScriptLineNumber): $($_.InvocationInfo.Line.Trim())" } else { "$_" }
+        $all.Add($line); Write-Host ("{0,5:N0}s  {1}" -f $sw.Elapsed.TotalSeconds, $line)
+    }
+    Write-Host "################ $Title took $([int]$sw.Elapsed.TotalSeconds) s"
+    $all -join "`n"
 }
 function Snap { $o = @(); foreach ($k in 'HKCU\Software\Valve\Steam', 'HKCU\Software\Kefir', 'HKCU\Software\OtherApp', 'HKCU\System\GameConfigStore\Children\gc-test', 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Steam App 4262460', 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\OtherTool', 'HKLM\SOFTWARE\Microsoft\Tracing\CrimeClient_RASAPI32', 'HKLM\SOFTWARE\Microsoft\RADAR\HeapLeakDetection\DiagnosedApplications\CrimeClient.exe', 'HKCU\Software\Microsoft\Internet Explorer\LowRegistry\Audio\PolicyConfig\PropertyStore\gc_0') { $o += reg.exe query $k /s 2>&1 | ForEach-Object { "$_" } }
     $o += Get-ChildItem R:\ -Recurse -Force -File | Where-Object { $_.FullName -notmatch 'NTUSER|GameCleanupBackup' } | Sort-Object FullName | ForEach-Object { "$($_.FullName) $($_.Length) $($_.Attributes)" }
