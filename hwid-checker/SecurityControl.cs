@@ -48,6 +48,9 @@ public static class SecurityControl
             s.VbsRunning = Convert.ToInt32(o["VirtualizationBasedSecurityStatus"] ?? 0) == 2;
             s.DmaAvailable = (o["AvailableSecurityProperties"] as uint[] ?? Array.Empty<uint>()).Contains(3u);
         }
+        // not set in the registry means Windows decided by itself, so what's running is the real setting
+        if (Dword(HVCI, "Enabled") == null) s.HvciConfigured = s.HvciRunning;
+        if (Dword(DG, "EnableVirtualizationBasedSecurity") == null) s.VbsConfigured = s.VbsRunning;
         foreach (var o in Query(@"root\CIMV2", "SELECT HypervisorPresent FROM Win32_ComputerSystem"))
             s.HypervisorRunning = o["HypervisorPresent"] is true;
         var bcd = Run("bcdedit.exe", "/enum {current}");
@@ -56,7 +59,7 @@ public static class SecurityControl
         var startOpts = Reg(@"SYSTEM\CurrentControlSet\Control", "SystemStartOptions") as string ?? "";
         s.TestSigningRunning = startOpts.Contains("TESTSIGNING", StringComparison.OrdinalIgnoreCase);
         var ts = Regex.Match(bcd ?? "", @"testsigning\s+(\S+)", RegexOptions.IgnoreCase);
-        s.TestSigningConfigured = ts.Success ? !ts.Groups[1].Value.Equals("No", StringComparison.OrdinalIgnoreCase) : null;
+        s.TestSigningConfigured = ts.Success ? !Regex.IsMatch(ts.Groups[1].Value, "^(no|nein|non|nej|nei|nee|nie|ne|não|nem|ei|нет|off)$", RegexOptions.IgnoreCase) : null;
         for (int i = 0; i < 3; i++)
         {
             s.Firewall[i] = Dword(@"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\" + FwKeys[i], "EnableFirewall") == 1;
@@ -73,7 +76,10 @@ public static class SecurityControl
     public static string SetMemoryIntegrity(bool on)
     {
         if (Dword(HVCI, "Locked") == 1) return "Memory integrity is locked by your organization's policy.";
-        return SetDword(HVCI, "Enabled", on ? 1 : 0) ?? (on ? SetDword(HVCI, "WasEnabledBy", 2) : null);
+        if (!on) return SetDword(HVCI, "Enabled", 0);
+        // memory integrity can't start without virtualization-based security (Microsoft's recommended set)
+        if (Dword(DG, "Locked") != 1) { var e = SetVbs(true); if (e != null) return e; }
+        return SetDword(HVCI, "Enabled", 1) ?? SetDword(HVCI, "WasEnabledBy", 2);
     }
 
     public static string SetVbs(bool on)
@@ -81,6 +87,8 @@ public static class SecurityControl
         if (Dword(DG, "Locked") == 1) return "Virtualization-based security is locked by your organization's policy.";
         var e = SetDword(DG, "EnableVirtualizationBasedSecurity", on ? 1 : 0);
         if (e == null && on) e = SetDword(DG, "RequirePlatformSecurityFeatures", 1);
+        // memory integrity would start it again, and it can't run without it anyway
+        if (e == null && !on && Dword(HVCI, "Locked") != 1 && Dword(HVCI, "Enabled") == 1) e = SetDword(HVCI, "Enabled", 0);
         return e;
     }
 
@@ -178,7 +186,7 @@ public static class SecurityControl
     {
         try
         {
-            using var p = Process.Start(new ProcessStartInfo(exe, args) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true });
+            using var p = Process.Start(new ProcessStartInfo(WinTool.Path(exe), args) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true });
             var o = p.StandardOutput.ReadToEndAsync();
             if (!p.WaitForExit(20000)) { try { p.Kill(); } catch { } return (-1, null); }
             return (p.ExitCode, o.Result);

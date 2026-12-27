@@ -24,7 +24,7 @@ public static class Updater
 
     static string assetUrl, expectedSha;
     static readonly HttpClient http = MakeClient();
-    static string Dir => Path.Combine(Store.Dir, "updates");
+    static string Dir => Path.Combine(Store.SafeDir, "updates"); // only administrators can write here, so a download can't be swapped before it is installed
     static bool busy;
 
     static HttpClient MakeClient()
@@ -86,7 +86,7 @@ public static class Updater
         }
     }
 
-    /// <summary>Downloads to %LOCALAPPDATA%\HWIDChecker\updates and verifies SHA-256 before marking it ready.</summary>
+    /// <summary>Downloads to Program Files\HWID Checker\updates and verifies SHA-256 before marking it ready.</summary>
     public static async Task DownloadAsync()
     {
         if (busy || assetUrl == null || expectedSha == null) return;
@@ -191,6 +191,7 @@ public static class Updater
             {
                 try { File.Delete(old); } catch { await Task.Delay(500); }
             }
+            try { var before = Path.Combine(Store.Dir, "updates"); if (before != Dir && Directory.Exists(before)) Directory.Delete(before, true); } catch { } // used up to 1.3.0
             try
             {
                 if (Directory.Exists(Dir))

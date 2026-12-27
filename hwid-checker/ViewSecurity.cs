@@ -64,7 +64,7 @@ public partial class Shell
             {
                 try
                 {
-                    var p = Process.Start(new ProcessStartInfo("shutdown.exe", "/r /fw /t 0") { CreateNoWindow = true, UseShellExecute = false });
+                    var p = Process.Start(new ProcessStartInfo(WinTool.Path("shutdown.exe"), "/r /fw /t 0") { CreateNoWindow = true, UseShellExecute = false });
                     p?.WaitForExit(5000);
                     if (p != null && p.ExitCode != 0)
                         Confirm("Couldn't open UEFI settings", "This PC doesn't support restarting straight into firmware settings. Restart it and press the setup key while it starts. This is usually Delete, F2 or F10.", "OK", null);

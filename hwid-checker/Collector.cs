@@ -19,6 +19,8 @@ public static class Collector
     /// <summary>Errors from the last scan: WMI class + error kind only (never values, names or paths).</summary>
     public static List<string> LastErrors = new();
     [ThreadStatic] static List<string> errors;
+    static string lastNv, lastEk;
+    static DateTime ekRead;
 
     public static List<HwItem> Collect()
     {
@@ -113,7 +115,7 @@ public static class Collector
             Add("GPU", dg, "Provider", drivers.TryGetValue(pnp, out var prov) ? prov : null);
             i++;
         }
-        var nv = Run("nvidia-smi", "--query-gpu=index,uuid --format=csv,noheader");
+        var nv = Run("nvidia-smi.exe", "--query-gpu=index,uuid --format=csv,noheader") is { Length: > 0 } nvNow ? lastNv = nvNow : lastNv; // a slow answer must not look like a removed GPU
         if (!string.IsNullOrWhiteSpace(nv))
             foreach (var line in nv.Split('\n', StringSplitOptions.RemoveEmptyEntries))
             {
@@ -259,7 +261,13 @@ public static class Collector
             Add("System", "TPM", "Firmware version", o["ManufacturerVersion"]);
             Add("System", "TPM", "Spec version", o["SpecVersion"]);
         }
-        var ek = Run("powershell", "-NoProfile -NonInteractive -Command \"(Get-TpmEndorsementKeyInfo -HashAlgorithm Sha256).PublicKeyHash\"");
+        // starting PowerShell is slow and this key can't change while Windows is running, so it isn't read on every scan
+        if (DateTime.UtcNow - ekRead > TimeSpan.FromMinutes(30))
+        {
+            ekRead = DateTime.UtcNow;
+            lastEk = Run("powershell.exe", "-NoProfile -NonInteractive -Command \"(Get-TpmEndorsementKeyInfo -HashAlgorithm Sha256).PublicKeyHash\"") is { Length: > 0 } ekNow ? ekNow : lastEk;
+        }
+        var ek = lastEk;
         if (!string.IsNullOrWhiteSpace(ek) && !ek.Contains("Exception") && !ek.Contains("not recognized"))
             Add("System", "TPM", "Endorsement key hash", ek);
 
@@ -381,7 +389,7 @@ public static class Collector
     {
         try
         {
-            var psi = new ProcessStartInfo(exe, args)
+            var psi = new ProcessStartInfo(WinTool.Path(exe), args)
             {
                 RedirectStandardOutput = true, RedirectStandardError = true,
                 UseShellExecute = false, CreateNoWindow = true

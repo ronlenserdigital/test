@@ -124,6 +124,21 @@ public class AppSettings
 public static class Store
 {
     public static string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HWIDChecker");
+
+    /// <summary>
+    /// Admin-only folder for files the elevated app later runs or imports (updates, registry backups). Anything in the
+    /// user's own AppData could be swapped by a normal program and would then run with administrator rights.
+    /// </summary>
+    public static string SafeDir = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) is { Length: > 0 } pf ? Path.Combine(pf, "HWID Checker") : Dir;
+
+    /// <summary>Writes through a temporary file, so a crash or power cut can't leave a half written file behind.</summary>
+    public static void WriteSafe(string path, string text)
+    {
+        var tmp = path + ".tmp";
+        File.WriteAllText(tmp, text);
+        File.Move(tmp, path, true);
+    }
+
     static string BaselinePath => Path.Combine(Dir, "baseline.json");
     static string HistoryPath => Path.Combine(Dir, "history.json");
     static string SettingsPath => Path.Combine(Dir, "settings.json");
@@ -153,7 +168,7 @@ public static class Store
             // keep the previous baseline file next to it, so nothing is ever silently lost
             try { File.Copy(BaselinePath, Path.Combine(Dir, "baseline.previous.json"), true); } catch { }
         }
-        File.WriteAllText(BaselinePath, JsonSerializer.Serialize(b, Opt));
+        WriteSafe(BaselinePath, JsonSerializer.Serialize(b, Opt));
     }
 
     public static List<HistoryEvent> LoadHistory()
@@ -169,7 +184,18 @@ public static class Store
 
     public static void SaveHistory(List<HistoryEvent> h)
     {
-        try { Directory.CreateDirectory(Dir); File.WriteAllText(HistoryPath, JsonSerializer.Serialize(h, Opt)); } catch { }
+        try { Directory.CreateDirectory(Dir); WriteSafe(HistoryPath, JsonSerializer.Serialize(h, Opt)); } catch { }
+    }
+
+    static string ReportedPath => Path.Combine(Dir, "reported.json");
+    public static Dictionary<string, HistoryEvent> LoadReported()
+    {
+        try { return File.Exists(ReportedPath) ? JsonSerializer.Deserialize<List<HistoryEvent>>(File.ReadAllText(ReportedPath)).GroupBy(e => e.Key).ToDictionary(g => g.Key, g => g.Last()) : null; }
+        catch { return null; }
+    }
+    public static void SaveReported(Dictionary<string, HistoryEvent> r)
+    {
+        try { Directory.CreateDirectory(Dir); WriteSafe(ReportedPath, JsonSerializer.Serialize(r.Values.ToList(), Opt)); } catch { }
     }
 
     public static AppSettings LoadSettings()
@@ -180,7 +206,7 @@ public static class Store
 
     public static void SaveSettings(AppSettings s)
     {
-        try { Directory.CreateDirectory(Dir); File.WriteAllText(SettingsPath, JsonSerializer.Serialize(s, Opt)); } catch { }
+        try { Directory.CreateDirectory(Dir); WriteSafe(SettingsPath, JsonSerializer.Serialize(s, Opt)); } catch { }
     }
 
     /// <summary>Plain-text log kept for compatibility with v1.</summary>

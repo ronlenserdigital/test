@@ -85,7 +85,9 @@ public class MainForm : Form
             ActiveControl = shell;
             if (qc) return;
             UpdateTray();
+            SingleInstance.OnShow(() => { try { BeginInvoke(RestoreFromTray); } catch { } });
             appliedStartup = Startup.IsEnabled();
+            if (appliedStartup) _ = Task.Run(() => Startup.Set(true)); // keeps the startup copy current
             if (state.Settings.LaunchWithWindows != appliedStartup) { state.Settings.LaunchWithWindows = appliedStartup; Store.SaveSettings(state.Settings); }
             if (startMinimized) { if (state.Settings.MinimizeToTray) HideToTray(); else WindowState = FormWindowState.Minimized; }
             if (shell.Page == Page.Auth) shell.FocusAuth();
@@ -100,7 +102,7 @@ public class MainForm : Form
         FormClosing += (_, _) => { SaveWindow(); if (tray != null) tray.Visible = false; };
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += (_, e) =>
         {
-            if (state.Settings.Theme == "system") BeginInvoke(() => { ApplyTheme(); shell.ApplyTheme(); ApplyDarkFrame(); });
+            if (state.Settings.Theme == "system") try { if (IsHandleCreated) BeginInvoke(() => { ApplyTheme(); shell.ApplyTheme(); ApplyDarkFrame(); }); } catch { }
         };
     }
 
@@ -230,13 +232,11 @@ public class MainForm : Form
     {
         UpdateTray();
         if (tray == null) return;
-        Hide();
-        ShowInTaskbar = false;
+        Hide(); // also leaves the taskbar; changing ShowInTaskbar would rebuild the window
     }
 
     void RestoreFromTray()
     {
-        ShowInTaskbar = true;
         Show();
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         Activate();
@@ -447,12 +447,13 @@ static class Qc
 static class Startup
 {
     const string TaskName = "HWID Checker";
+    static string SafeCopy => Path.Combine(Store.SafeDir, "HWIDChecker.exe");
 
     static int Schtasks(string args)
     {
         try
         {
-            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("schtasks.exe", args)
+            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(WinTool.Path("schtasks.exe"), args)
             { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true });
             p.WaitForExit(10000);
             return p.ExitCode;
@@ -466,9 +467,26 @@ static class Startup
     {
         if (on)
         {
+            // the task starts with administrator rights and no prompt, so it must not point at a file other programs can replace
             var exe = Environment.ProcessPath ?? Application.ExecutablePath;
+            if (!exe.Equals(SafeCopy, StringComparison.OrdinalIgnoreCase))
+                try
+                {
+                    var have = File.Exists(SafeCopy) ? System.Diagnostics.FileVersionInfo.GetVersionInfo(SafeCopy).FileVersion : null;
+                    if (have == null || Updater.Compare(System.Diagnostics.FileVersionInfo.GetVersionInfo(exe).FileVersion, have) > 0)
+                    {
+                        Directory.CreateDirectory(Store.SafeDir);
+                        File.Copy(exe, SafeCopy, true);
+                    }
+                    exe = SafeCopy;
+                }
+                catch { return; }
             Schtasks($"/Create /F /TN \"{TaskName}\" /SC ONLOGON /RL HIGHEST /TR \"\\\"{exe}\\\" --minimized\"");
         }
-        else Schtasks($"/Delete /F /TN \"{TaskName}\"");
+        else
+        {
+            if (!SafeCopy.Equals(Environment.ProcessPath, StringComparison.OrdinalIgnoreCase)) try { File.Delete(SafeCopy); } catch { }
+            Schtasks($"/Delete /F /TN \"{TaskName}\"");
+        }
     }
 }

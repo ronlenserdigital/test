@@ -41,14 +41,14 @@ public static class Auth
     public static void Load()
     {
         try { Users = File.Exists(UsersPath) ? JsonSerializer.Deserialize<List<UserAccount>>(File.ReadAllText(UsersPath)) ?? new() : new(); }
-        catch { Users = new(); }
+        catch { Users = new(); try { File.Copy(UsersPath, UsersPath + ".damaged", true); } catch { } } // keep a damaged file instead of overwriting it
     }
 
     static void Save()
     {
         if (!Persist) return;
         Directory.CreateDirectory(Store.Dir);
-        File.WriteAllText(UsersPath, JsonSerializer.Serialize(Users, Opt));
+        Store.WriteSafe(UsersPath, JsonSerializer.Serialize(Users, Opt));
     }
 
     public static UserAccount Find(string name) =>

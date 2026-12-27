@@ -28,11 +28,16 @@ public static class AppInfo
 
     public static readonly (string version, string date, string[] notes)[] ReleaseNotes =
     {
-        ("1.4.0", "December 2026", new[]
+        ("1.4.1", "December 2026", new[]
         {
-            "New Cleaner page: fully remove a program and the files and settings it leaves behind.",
-            "Every leftover shows why it matched, and risky ones aren't selected for you.",
-            "Nothing is erased. Removed items are backed up, and Restore a cleanup puts them back.",
+            "New game Cleaner: finds your Steam, Epic, GOG, Ubisoft, EA, Riot and other games.",
+            "Clears shader caches, logs and crash files, and what old games leave behind after you uninstall them.",
+            "Saves and settings are listed on their own and are never ticked for you.",
+            "Removed items go to a backup. You can restore it, or delete it to free the space.",
+            "Security: updates and startup now use a protected folder that other programs can't change.",
+            "The same change is no longer announced again after you clear your history or it gets old.",
+            "Fewer false alarms when Windows is slow to answer, and lighter live scanning.",
+            "Opening the app twice brings the open window forward.",
         }),
         ("1.3.0", "December 2026", new[]
         {

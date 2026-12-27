@@ -49,6 +49,7 @@ public partial class Shell
     {
         var name = Auth.Current?.Username;
         Auth.Current = null;
+        modal = null; // an open window could be showing a recovery key
         AuthInput("a:user", false).Text = name ?? "";
         ShowAuth(AuthMode.Login, null, "Locked after inactivity. Sign in to continue.");
     }
@@ -122,7 +123,7 @@ public partial class Shell
                 break;
             case AuthMode.Change:
                 Page = Page.Settings; Invalidate();
-                Toast("Password changed. You'll need the new password on other devices.");
+                Toast("Password changed. Use the new one next time you sign in.");
                 break;
             case AuthMode.NewRecovery:
                 recoveryCode = code;

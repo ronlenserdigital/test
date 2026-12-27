@@ -1,13 +1,25 @@
 # HWID Checker changelog
 
-## 1.4.0 (December 2026)
-- New Cleaner page (advanced uninstaller):
-  - Lists installed programs; pick one to remove.
-  - Finds leftover folders, app-data, registry keys and startup entries, each with the reason it matched.
-  - Only the program's own uninstall key is matched, never another program's entry that mentions the name.
-  - Risky matches (e.g. startup entries) are shown but not selected by default.
-  - Removal moves items to a timestamped backup (registry exported with reg.exe, files moved) with a manifest; Restore a cleanup runs the undo.
-  - Protected system folders can never be offered for deletion.
+## 1.4.1 (December 2026)
+1.4.0 was never released; its Cleaner was replaced by this one.
+- New Cleaner page for games:
+  - Finds games from Steam (library and app manifests), Epic (.item manifests), GOG, and the Windows app list (Ubisoft, EA, Battle.net, Riot, Rockstar and others).
+  - Caches, logs and crash files, install folder remains, workshop mods, unfinished downloads and dead shortcuts. Each shows why it matched.
+  - Saves, settings and data folders are a separate group and are never selected by default.
+  - Leftovers of games already removed from Steam, only when every Steam library could be read.
+  - Items move to a backup on the same drive with a manifest. Backups can be restored or deleted.
+  - Anti-cheat software and protected system folders are never offered.
+- Security fixes:
+  - Windows tools are started by full path, so a planted copy next to the app can't run as administrator.
+  - Updates are downloaded to, and the startup task runs from, `Program Files\HWID Checker`, which only administrators can change.
+  - Locking the app closes open windows such as the BitLocker recovery key.
+- Fixes:
+  - Changes already announced are remembered separately, so clearing or trimming history doesn't announce them again.
+  - Identifiers added by an app update join the existing baseline instead of showing as new hardware.
+  - One failed Windows query no longer reports hardware as removed.
+  - The TPM key is read every 30 minutes instead of starting PowerShell on every scan.
+  - Turning on memory integrity also turns on virtualization-based security, which it needs.
+  - Only one copy of the app runs at a time. Settings and history are written safely.
 
 ## 1.3.0 (December 2026)
 - New Security page:
