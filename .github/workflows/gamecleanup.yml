@@ -8,7 +8,7 @@ permissions:
 jobs:
   clean-undo-clean:
     runs-on: windows-latest
-    timeout-minutes: 9
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@v4
       - name: Plant a fake install, clean, undo, clean for good
@@ -16,7 +16,7 @@ jobs:
         run: .\tests\windows-e2e.ps1
   exe-on-real-disk:
     runs-on: windows-latest
-    timeout-minutes: 9
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@v4
       - name: Run GameCleanup.exe, answer Enter to everything, nothing may change

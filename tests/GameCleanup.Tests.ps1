@@ -14,6 +14,18 @@ BeforeAll {
         New-Item -ItemType Directory -Path (Split-Path $path) -Force | Out-Null
         if ($content -is [byte[]]) { [IO.File]::WriteAllBytes($path, $content) } else { [IO.File]::WriteAllText($path, $content) }
     }
+    function ConvertFrom-RegText([string[]]$Lines, $Keys, $Values, $Kept) {   # registry listing (reg.exe layout) -> Add-RegHit calls
+        $key = $null
+        foreach ($line in $Lines) {
+            if ($line -match '^HKEY_') {
+                $key = $line; $leaf = ($key -split '\\')[-1]
+                if ($leaf -match $Pattern -or ($key -match 'UserAssist' -and $leaf -match $RotPattern)) { Add-RegHit $key $null '' $Keys $Values $Kept }
+            } elseif ($line -match '^ {4}(.+?) {4}(REG_[A-Z_]+)(?: {4}(.*))?$') {
+                $name = $Matches[1]; $data = $Matches[3]; if ($name -eq '(Default)') { $name = '' }
+                if ("$name $data" -match $Pattern -or ($key -match 'UserAssist' -and $name -match $RotPattern)) { Add-RegHit $key $name "$data" $Keys $Values $Kept }
+            }
+        }
+    }
     function New-RecycleI([string]$path, [string]$original, [int]$ver = 2) {
         if ($ver -eq 2) {
             $b = [byte[]]::new(28 + ($original.Length + 1) * 2)
@@ -326,7 +338,7 @@ Describe 'Registry output parser (reg.exe query format)' {
         )
         $keys = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase); $kept = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
         $vals = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
-        ConvertFrom-RegQuery $lines $keys $vals $kept
+        ConvertFrom-RegText $lines $keys $vals $kept
         $topObj = @(Get-TopKeys $keys); $top = @($topObj.Key)
         $orph = @(Get-OrphanValues @($vals.Values) $topObj)
 

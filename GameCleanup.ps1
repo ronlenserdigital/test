@@ -53,9 +53,7 @@ $extra      = @($ExtraNames | Where-Object { $_ })
 $idAlt      = (@($AppIds | ForEach-Object { [regex]::Escape($_) }) -join '|')
 $Pattern    = '(?i)rob[ ._-]*run|(?<!\d)(?:' + $idAlt + ')(?!\d)' + (-join @($extra | ForEach-Object { '|' + [regex]::Escape($_) }))
 $RotPattern = '(?i)ebo[ ._-]*eha' + (-join @($extra | ForEach-Object { '|' + [regex]::Escape((ConvertTo-Rot13 $_)) }))   # UserAssist is ROT13
-$RegTerms   = @('rob*run', 'ebo*eha') + $AppIds + $extra + @($extra | ForEach-Object { ConvertTo-Rot13 $_ })
 $TextExt    = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-$Cfg.RegTerms = $RegTerms
 foreach ($x in '.log', '.txt', '.json', '.ini', '.cfg', '.xml', '.csv', '.yaml', '.yml') { [void]$TextExt.Add($x) }
 
 $NoTextRx = '(?i)[\\/](node_modules|User Data|Firefox[\\/]Profiles|WinSxS)([\\/]|$)'   # browser profiles / dev caches: huge, never game logs
@@ -79,6 +77,66 @@ if ($env:USERPROFILE) {
 if ($IsWin -and -not ('RobRunCleaner.Native' -as [type])) {
     Add-Type -Namespace RobRunCleaner -Name Native -MemberDefinition '[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern bool MoveFileEx(string lpExistingFileName, string lpNewFileName, int dwFlags);
 [DllImport("srclient.dll")] public static extern int SRRemoveRestorePoint(int dwRPNum);'
+}
+
+if ($IsWin -and -not ('RobRunCleaner.RegSearch' -as [type])) {
+    # One pass over a registry tree with several threads. reg.exe needs a full pass per search word (minutes each).
+    Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Win32;
+namespace RobRunCleaner {
+    public sealed class RegHit { public string Key; public string Name; public string Data; }   // Name == null: the key itself matched
+    public static class RegSearch {
+        public static int Unreadable;
+        const int Split = 3;                                          // levels handed out to threads
+        public static List<RegHit> Find(RegistryHive hive, string sub, string pattern, string rotPattern) {
+            Unreadable = 0;
+            Regex rx = new Regex(pattern, RegexOptions.Compiled | RegexOptions.CultureInvariant);
+            Regex rot = new Regex(rotPattern, RegexOptions.Compiled | RegexOptions.CultureInvariant);
+            List<RegHit> hits = new List<RegHit>();
+            string prefix = hive == RegistryHive.Users ? "HKEY_USERS" : "HKEY_LOCAL_MACHINE";
+            using (RegistryKey root = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64)) {
+                if (sub.Length == 0) Walk(root, prefix, 0, rx, rot, hits, hive == RegistryHive.Users);
+                else using (RegistryKey k = root.OpenSubKey(sub)) if (k != null) Walk(k, prefix + "\\" + sub, 0, rx, rot, hits, false);
+            }
+            return hits;
+        }
+        static void Add(List<RegHit> hits, string key, string name, string data) {
+            lock (hits) hits.Add(new RegHit { Key = key, Name = name, Data = data });
+        }
+        static void Walk(RegistryKey key, string path, int depth, Regex rx, Regex rot, List<RegHit> hits, bool users) {
+            bool ua = path.IndexOf("\\UserAssist\\", StringComparison.OrdinalIgnoreCase) >= 0;
+            string[] names, subs;
+            try { names = key.GetValueNames(); subs = key.GetSubKeyNames(); } catch { Interlocked.Increment(ref Unreadable); return; }
+            foreach (string n in names) {
+                string data = "";
+                try {
+                    object v = key.GetValue(n, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                    string[] many = v as string[];
+                    data = many != null ? string.Join("\n", many) : (v as string ?? "");
+                } catch { }
+                if (rx.IsMatch(n) || (data.Length > 0 && rx.IsMatch(data)) || (ua && rot.IsMatch(n))) Add(hits, path, n, data);
+            }
+            Action<string> one = delegate(string s) {
+                string full = path + "\\" + s;
+                if (rx.IsMatch(s) || (ua && rot.IsMatch(s))) { Add(hits, full, null, null); return; }      // the whole key matched: no need to look inside
+                // HKU\<user>\Software\Classes is a link to HKU\<user>_Classes, which is searched anyway
+                if (users && depth == 2 && s.Equals("Classes", StringComparison.OrdinalIgnoreCase) && path.EndsWith("\\Software", StringComparison.OrdinalIgnoreCase)) {
+                    string user = path.Substring(11, path.Length - 20);
+                    using (RegistryKey twin = Registry.Users.OpenSubKey(user + "_Classes")) if (twin != null) return;
+                }
+                try { using (RegistryKey c = key.OpenSubKey(s)) if (c != null) Walk(c, full, depth + 1, rx, rot, hits, users); }
+                catch { Interlocked.Increment(ref Unreadable); }
+            };
+            if (depth < Split) Parallel.ForEach(subs, one); else foreach (string s in subs) one(s);
+        }
+    }
+}
+'@
 }
 
 # ============================== WHY DID IT MATCH? =============================
@@ -625,37 +683,27 @@ function Test-OwnEntry([string]$Name, [string]$Data) {
     $false
 }
 
-function ConvertFrom-RegQuery([string[]]$Lines, $Keys, $Values, $Kept) {
-    # Keys:   path -> reason (whole key goes).  Values: id -> single value.  Kept: other programs' entries, left alone.
-    $key = $null
-    foreach ($line in $Lines) {
-        if ($line -match '^HKEY_') {
-            $key = $line.TrimEnd()
-            if ($key -match $SkipKeyRx) { continue }
-            $leaf = ($key -split '\\')[-1]
-            if ($leaf -match $Pattern) { if (-not $Keys.ContainsKey($key)) { $Keys[$key] = Get-MatchReason $key } }
-            elseif ($key -match '\\UserAssist\\' -and $leaf -match $RotPattern) { if (-not $Keys.ContainsKey($key)) { $Keys[$key] = Get-MatchReason (ConvertTo-Rot13 $key) } }
-            continue
-        }
-        if (-not $key -or $key -match $SkipKeyRx) { continue }
-        if ($line -notmatch '^ {4}(.+?) {4}(REG_[A-Z_]+)(?: {4}(.*))?$') { continue }
-        $name = $Matches[1]; $data = $Matches[3]
-        $isUA = $key -match '\\UserAssist\\'
-        if (-not ("$name $data" -match $Pattern -or ($isUA -and $name -match $RotPattern))) { continue }
-        if ($key -match $OtherAppRx) {
-            if (Test-OwnEntry $name $data) { $Keys[$key] = [pscustomobject]@{ Sure = $true; Why = "the game's own entry" } } else { $Kept["$key"] = "$name = $data" }
-            continue
-        }
-        $clear = if ($isUA) { ConvertTo-Rot13 $name } else { $name }
-        $why = Get-MatchReason $clear
-        if (-not $why.Sure -and $data) { $d = Get-MatchReason $data; if ($d.Sure -or $clear -notmatch $Pattern) { $why = $d } }
-        if ($key -match $PromoteRx) { if (-not $Keys.ContainsKey($key) -or $why.Sure) { $Keys[$key] = $why }; continue }
-        if ($name -eq '(Default)') { $name = '' }
-        $id = "$key|$name"
-        if (-not $Values.ContainsKey($id)) {
-            $shown = if ($name -eq '') { '(Default)' } else { $clear }
-            $Values[$id] = [pscustomobject]@{ Key = $key; Name = $name; Label = "$key -> $shown"; Reason = $why }
-        }
+function Add-RegHit([string]$Key, $Name, [string]$Data, $Keys, $Values, $Kept) {
+    # Sorts one search hit. $Name = $null: the key itself matched.
+    # Keys: path -> reason (whole key goes).  Values: id -> single value.  Kept: other programs' entries, left alone.
+    if ($Key -match $SkipKeyRx) { return }
+    $isUA = $Key -match '\\UserAssist\\'
+    if ($null -eq $Name) {
+        if (-not $Keys.ContainsKey($Key)) { $Keys[$Key] = Get-MatchReason $(if ($isUA) { ConvertTo-Rot13 $Key } else { $Key }) }
+        return
+    }
+    if ($Key -match $OtherAppRx) {
+        if (Test-OwnEntry $Name $Data) { $Keys[$Key] = [pscustomobject]@{ Sure = $true; Why = "the game's own entry" } } else { $Kept[$Key] = "$Name = $Data" }
+        return
+    }
+    $clear = if ($isUA) { ConvertTo-Rot13 $Name } else { "$Name" }
+    $why = Get-MatchReason $clear
+    if (-not $why.Sure -and $Data) { $d = Get-MatchReason $Data; if ($d.Sure -or $clear -notmatch $Pattern) { $why = $d } }
+    if ($Key -match $PromoteRx) { if (-not $Keys.ContainsKey($Key) -or $why.Sure) { $Keys[$Key] = $why }; return }
+    $id = "$Key|$Name"
+    if (-not $Values.ContainsKey($id)) {
+        $shown = if ($Name -eq '') { '(Default)' } else { $clear }
+        $Values[$id] = [pscustomobject]@{ Key = $Key; Name = "$Name"; Label = "$Key -> $shown"; Reason = $why }
     }
 }
 
@@ -668,18 +716,6 @@ function Get-ExeRegKeys {
         if (-not $k) { continue }
         foreach ($h in @(Select-ExeEntries $k.GetSubKeyNames() $exes $t[1])) { [pscustomobject]@{ Key = "HKEY_LOCAL_MACHINE\$($t[0])\$($h.Name)"; Reason = $h.Reason } }
         $k.Close()
-    }
-}
-
-function Initialize-RegTerms {
-    # Self-test: confirm reg.exe honours the * wildcard; otherwise fall back to literal spellings.
-    $k = 'HKCU\Software\RRC_SelfTest'
-    & reg.exe add $k /v t /t REG_SZ /d 'x ROB RUN x' /f 2>$null | Out-Null
-    $hit = @(& reg.exe query $k /s /f 'rob*run' 2>$null) -match 'ROB RUN'
-    & reg.exe delete $k /f 2>$null | Out-Null
-    if (-not $hit) {
-        Write-Host '  reg.exe wildcard not supported here - using literal spellings (slower).' -ForegroundColor Yellow
-        $Cfg.RegTerms = @('rob run', 'robrun', 'rob_run', 'rob-run', 'rob.run', 'ebo eha', 'eboeha', 'ebo_eha') + @($RegTerms | Where-Object { $_ -notlike '*`**' })
     }
 }
 
@@ -839,6 +875,7 @@ function Invoke-FullScan($Profiles, [switch]$Quiet) {
     $S = [ordered]@{}                                                        # note: $S and $s are the same variable in PowerShell - no loop here may use $s
     $S.Drives     = $drives
     $S.Unreadable = $fs.Unreadable
+    $S.RegUnreadable = 0
     $found        = @($fs.Names) + @($Cfg.InstallDirs | Where-Object { [IO.Directory]::Exists($_) -and @($fs.Names) -notcontains $_ -and (Test-SafeTarget $_) })
     $S.Names      = @($found | Sort-Object | ForEach-Object { [pscustomobject]@{ Path = $_; Reason = (Get-MatchReason $_) } })
     $S.Lnk        = @(Get-ContentHits $fs.Lnk 2MB)
@@ -864,12 +901,12 @@ function Invoke-FullScan($Profiles, [switch]$Quiet) {
     $keys = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
     $vals = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
     $kept = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
-    foreach ($root in @('HKLM\SOFTWARE', 'HKLM\SYSTEM\CurrentControlSet', 'HKU')) {
-        foreach ($term in $Cfg.RegTerms) {
-            if (-not $Quiet) { Write-Host "  Registry $root : '$term'" }
-            ConvertFrom-RegQuery @(& reg.exe query $root /s /f $term 2>$null) $keys $vals $kept
-        }
+    foreach ($tree in @(@('LocalMachine', 'SOFTWARE'), @('LocalMachine', 'SYSTEM\CurrentControlSet'), @('Users', ''))) {
+        if (-not $Quiet) { Write-Host "  Searching registry: $($tree -join ' ')" }
+        foreach ($h in [RobRunCleaner.RegSearch]::Find([Microsoft.Win32.RegistryHive]$tree[0], $tree[1], $Pattern, $RotPattern)) { Add-RegHit $h.Key $h.Name $h.Data $keys $vals $kept }
+        $S.RegUnreadable += [RobRunCleaner.RegSearch]::Unreadable
     }
+    [GC]::Collect()
     foreach ($h in @(Get-ExeRegKeys)) { if (-not $keys.ContainsKey($h.Key)) { $keys[$h.Key] = $h.Reason } }
     $S.RegKeys   = @(Get-TopKeys $keys)
     $S.Kept      = @($kept.Keys | Where-Object { -not $keys.ContainsKey($_) } | ForEach-Object { "$_  ($($kept[$_]))" })
@@ -960,7 +997,6 @@ foreach ($n in @($Cfg.InstallDirs | ForEach-Object { [IO.Path]::GetFileName($_) 
     if ($n -notmatch $Pattern) {                                              # Steam's folder name differs from the game's name: search for it too
         $Pattern    += "|$rx"
         $RotPattern += '|[\\/]+pbzzba[\\/]+' + [regex]::Escape((ConvertTo-Rot13 $n)) + '(?=[\\/]|\s*$)'
-        $Cfg.RegTerms = @($Cfg.RegTerms) + "common\$n" + ('pbzzba\' + (ConvertTo-Rot13 $n))
     }
 }
 
@@ -994,7 +1030,6 @@ $mounted  = @()
 $start    = Get-Date
 try {
     $mounted = @(Mount-UserHives $profiles)
-    Initialize-RegTerms
 
     $old = @(Get-BackupRoots)
     if ($old.Count) {
@@ -1015,7 +1050,7 @@ try {
     $Scan = Invoke-FullScan $profiles
 
     Write-Host ''
-    Write-Host ("Scan finished in {0:N0} min. Found {1} item(s). Unreadable folders skipped: {2}" -f ((Get-Date) - $start).TotalMinutes, (Get-TraceCount $Scan), $Scan.Unreadable) -ForegroundColor Cyan
+    Write-Host ("Scan finished in {0:N0} min. Found {1} item(s). Could not read: {2} folder(s), {3} registry key(s)." -f ((Get-Date) - $start).TotalMinutes, (Get-TraceCount $Scan), $Scan.Unreadable, $Scan.RegUnreadable) -ForegroundColor Cyan
     if ($Scan.Kept.Count) {
         Write-Host ''
         Write-Host 'Left alone - entries of other programs that only mention the game:'
