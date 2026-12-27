@@ -172,7 +172,7 @@ Describe 'Content detection' {
     }
     It 'respects the size limit' {
         $r = Join-Path $Tmp 'c2'; New-Tree $r
-        New-File "$r/big.log" (('a' * 2000) + 'ROB RUN')
+        New-File "$r/big.log" (('a' * 2000) + ' ROB RUN')
         Get-FileMention "$r/big.log" 1000 | Should -BeNullOrEmpty
         Get-FileMention "$r/big.log" 5000 | Should -Not -BeNullOrEmpty
     }

@@ -397,7 +397,7 @@ function New-RestorePoint {
     $old = (Get-ItemProperty -LiteralPath $k -Name $n -ErrorAction SilentlyContinue).$n
     try {
         $before = @(Get-ComputerRestorePoint -ErrorAction Stop | ForEach-Object { $_.SequenceNumber })
-        Set-ItemProperty -LiteralPath $k -Name $n -Value 0 -Type DWord -ErrorAction Stop
+        New-ItemProperty -LiteralPath $k -Name $n -Value 0 -PropertyType DWord -Force -ErrorAction Stop | Out-Null
         Checkpoint-Computer -Description 'Before Game Cleanup' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop -WarningAction SilentlyContinue
         Get-ComputerRestorePoint -ErrorAction Stop | Where-Object { $before -notcontains $_.SequenceNumber } | ForEach-Object { $_.SequenceNumber } | Select-Object -Last 1
     } catch { $null }
