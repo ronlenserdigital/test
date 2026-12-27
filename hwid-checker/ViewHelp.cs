@@ -33,6 +33,9 @@ public partial class Shell
         ("What can I turn on or off on the Security page?",
          "Memory integrity, virtualization-based security, the Hyper-V hypervisor, test signing mode and Windows Firewall. " +
          "Most of these need a restart, and the page tells you when. You can also pause BitLocker for one restart and see your BitLocker recovery key."),
+        ("What does the Cleaner do?",
+         "The Cleaner fully removes a program. Pick it from the list, and HWID Checker finds the files and settings it leaves behind, showing why each one matched. " +
+         "You choose what to remove, and everything is moved to a backup first. If you change your mind, click Restore a cleanup to put it all back."),
         ("How do updates work?",
          "HWID Checker updates itself. When a new version comes out, it downloads in the background and installs the next time you open the app. " +
          "You can also click Restart to update at the top of the window. Every update is checked to make sure it's genuine before it installs."),

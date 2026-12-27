@@ -1,6 +1,6 @@
 namespace HwidChecker;
 
-public enum Page { Identifiers, ChangeLog, Security, Settings, Help, Auth }
+public enum Page { Identifiers, ChangeLog, Security, Cleaner, Settings, Help, Auth }
 
 /// <summary>
 /// One double-buffered, custom-rendered surface for the whole window. Everything is laid out in reference
@@ -57,7 +57,7 @@ public partial class Shell : Control
     string focusId; bool focusVisible;
 
     // ---- text inputs ----
-    internal readonly TextBox idSearch, logSearch, helpSearch;
+    internal readonly TextBox idSearch, logSearch, helpSearch, cleanerSearch;
 
     public Shell(AppState state)
     {
@@ -66,6 +66,7 @@ public partial class Shell : Control
         idSearch = MakeInput();
         logSearch = MakeInput();
         helpSearch = MakeInput();
+        cleanerSearch = MakeInput();
         anim.Tick += (_, _) => AnimTick();
     }
 
@@ -138,7 +139,7 @@ public partial class Shell : Control
         t.SelectionStart = t.Text.Length;
     }
 
-    RectangleF idSearchRect, logSearchRect, helpSearchRect;
+    RectangleF idSearchRect, logSearchRect, helpSearchRect, cleanerSearchRect;
 
     void PositionInputs()
     {
@@ -155,11 +156,12 @@ public partial class Shell : Control
         Place(idSearch, idSearchRect, Page == Page.Identifiers);
         Place(logSearch, logSearchRect, Page == Page.ChangeLog);
         Place(helpSearch, helpSearchRect, Page == Page.Help);
+        Place(cleanerSearch, cleanerSearchRect, Page == Page.Cleaner && cleanTarget == null);
         PositionAuthInputs();
     }
 
     // ---- per page scroll ----
-    readonly Dictionary<Page, float> scroll = new() { [Page.Identifiers] = 0, [Page.ChangeLog] = 0, [Page.Settings] = 0, [Page.Help] = 0, [Page.Auth] = 0, [Page.Security] = 0 };
+    readonly Dictionary<Page, float> scroll = new() { [Page.Identifiers] = 0, [Page.ChangeLog] = 0, [Page.Settings] = 0, [Page.Help] = 0, [Page.Auth] = 0, [Page.Security] = 0, [Page.Cleaner] = 0 };
     readonly Dictionary<Page, (float top, float bottom, float content)> scrollArea = new();
 
     float LW => Width / Z;
@@ -310,6 +312,7 @@ public partial class Shell : Control
             case Page.ChangeLog: PaintLog(g); break;
             case Page.Settings: PaintSettings(g); break;
             case Page.Help: PaintHelp(g); break;
+            case Page.Cleaner: PaintCleaner(g); break;
             case Page.Security: PaintSecurity(g); break;
             case Page.Auth: PaintAuth(g); break;
         }
@@ -414,10 +417,11 @@ public partial class Shell : Control
         Item(97, "nav:ident", "Identifiers", Ic.Identifiers, Page == Page.Identifiers, true, () => Navigate(Page.Identifiers));
         Item(147, "nav:log", "Change log", Ic.History, Page == Page.ChangeLog, true, () => Navigate(Page.ChangeLog));
         Item(197, "nav:sec", "Security", Ic.Shield, Page == Page.Security, true, () => { Navigate(Page.Security); LoadSecurity(); });
-        D.HLine(g, 20, 268, 238, T.Divider);
-        DrawSpaced(g, "COMPONENTS", T.F(15.5f), T.Muted, 29, 272, 0.9f);
+        Item(247, "nav:clean", "Cleaner", Ic.Trash, Page == Page.Cleaner, true, () => { Navigate(Page.Cleaner); LoadPrograms(); });
+        D.HLine(g, 20, 268, 286, T.Divider);
+        DrawSpaced(g, "COMPONENTS", T.F(15.5f), T.Muted, 29, 318, 0.9f);
 
-        float y = 322;
+        float y = 366;
         foreach (var n in NavComponents)
         {
             string count = null; Color? cc = null;
@@ -692,7 +696,7 @@ public partial class Shell : Control
         if (h?.Drag != null) { dragging = h.Drag; Capture = true; h.Drag(p); return; }
         pressId = h?.Id;
         if (h != null && h.Focusable) focusId = h.Id;
-        if (!idSearch.Focused && !logSearch.Focused && !helpSearch.Focused) Focus();
+        if (!idSearch.Focused && !logSearch.Focused && !helpSearch.Focused && !cleanerSearch.Focused) Focus();
         else if (h == null || !h.Id.StartsWith("search")) Focus();
     }
 
@@ -782,7 +786,7 @@ public partial class Shell : Control
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         LastActivity = DateTime.Now;
-        bool typing = idSearch.Focused || logSearch.Focused || helpSearch.Focused || authInputs.Values.Any(t => t.Focused);
+        bool typing = idSearch.Focused || logSearch.Focused || helpSearch.Focused || cleanerSearch.Focused || authInputs.Values.Any(t => t.Focused);
 
         // dialogs first
         if (modal != null)
@@ -810,6 +814,7 @@ public partial class Shell : Control
                 if (Page == Page.Identifiers) ShowInput(idSearch);
                 else if (Page == Page.ChangeLog) ShowInput(logSearch);
                 else if (Page == Page.Help) ShowInput(helpSearch);
+                else if (Page == Page.Cleaner && cleanTarget == null) ShowInput(cleanerSearch);
                 else { Navigate(Page.Identifiers); ShowInput(idSearch); }
                 return true;
             case Keys.F5: RescanRequested?.Invoke(); return true;

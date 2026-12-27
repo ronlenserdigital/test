@@ -1,5 +1,14 @@
 # HWID Checker changelog
 
+## 1.4.0 (December 2026)
+- New Cleaner page (advanced uninstaller):
+  - Lists installed programs; pick one to remove.
+  - Finds leftover folders, app-data, registry keys and startup entries, each with the reason it matched.
+  - Only the program's own uninstall key is matched, never another program's entry that mentions the name.
+  - Risky matches (e.g. startup entries) are shown but not selected by default.
+  - Removal moves items to a timestamped backup (registry exported with reg.exe, files moved) with a manifest; Restore a cleanup runs the undo.
+  - Protected system folders can never be offered for deletion.
+
 ## 1.3.0 (December 2026)
 - New Security page:
   - Firmware status: TPM 2.0, Secure Boot and boot mode.
