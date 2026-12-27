@@ -6,13 +6,17 @@
   RUN (Admin PowerShell):
     powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\Desktop\GameCleanup.ps1"
 
-  FLOW:  read-only scan  ->  review each category (ALL / PICK / Enter=skip)  ->  optional deep clean  ->  verify scan.
+  FLOW:  remember the game's .exe names and folder -> uninstall in Steam -> read-only scan -> safety backup
+         -> review each list (sure matches first, doubtful ones separately) -> optional deep clean
+         -> delete the backup -> verify scan.
+  UNDO:  files, registry, Steam settings and scheduled tasks can be put back until you delete the backup. Run this again and type UNDO.
   SAFETY:
-    - Nothing is deleted until you answer ALL or PICK for that category.
+    - Nothing is deleted until you answer ALL or PICK for that list. Each item shows why it matched.
     - Never follows junctions/symlinks (removes the link only). Never deletes drive roots, Windows,
       Program Files, ProgramData or user-profile root folders, or this script itself.
+    - Entries of other programs that only mention the game are left alone.
     - Shared things (Easy Anti-Cheat, caches, logs, restore points, event logs) are separate opt-in steps.
-    - Locked files are scheduled for deletion at next reboot.
+    - Locked files are deleted at the next restart.
 #>
 & {
 $ErrorActionPreference = 'Continue'
@@ -26,7 +30,15 @@ $ExtraNames = @()                        # optional extra literal names to match
 $IsWin = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
 $OIC   = [StringComparison]::OrdinalIgnoreCase
 $Stats = @{ Removed = 0; OnReboot = 0; Failed = 0; Skipped = 0 }
-$Cfg   = @{}
+$Cfg   = @{
+    InstallDirs = @()        # full game folders, remembered before uninstalling
+    InstallRx   = $null      # regex for those folders
+    Exes        = @()        # .exe names from the game folder, remembered before uninstalling
+    BackupBase  = $null      # overrides '<drive>\GameCleanupBackup' (tests)
+    BackupId    = $null      # set = backup on; name of this run's backup folder
+    BackupN     = 0
+    Pending     = New-Object System.Collections.Generic.List[string]   # locked, could not be moved to the backup
+}
 
 function ConvertTo-Rot13([string]$s) {
     -join ($s.ToCharArray() | ForEach-Object {
@@ -65,7 +77,275 @@ if ($env:USERPROFILE) {
 }
 
 if ($IsWin -and -not ('RobRunCleaner.Native' -as [type])) {
-    Add-Type -Namespace RobRunCleaner -Name Native -MemberDefinition '[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern bool MoveFileEx(string lpExistingFileName, string lpNewFileName, int dwFlags);'
+    Add-Type -Namespace RobRunCleaner -Name Native -MemberDefinition '[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern bool MoveFileEx(string lpExistingFileName, string lpNewFileName, int dwFlags);
+[DllImport("srclient.dll")] public static extern int SRRemoveRestorePoint(int dwRPNum);'
+}
+
+# ============================== WHY DID IT MATCH? =============================
+$NameRx  = 'rob[ ._-]*run'
+$SureRx  = @(
+    @{ Why = "ROB RUN's Steam ID"; Rx = "(?i)(?:steam app |steam://[a-z]+/|appmanifest_|appworkshop_|usergamestats_\d+_)(?:$idAlt)(?!\d)" }
+    @{ Why = "ROB RUN's Steam ID, in a Steam folder"; Rx = "(?i)[\\/](?:steamapps|userdata|appcache|valve[\\/]steam)[\\/](?:[^\r\n]*[\\/])?(?:$idAlt)(?!\d)" }
+    @{ Why = "the game's program file"; Rx = "(?i)(?<![a-z0-9])$NameRx(?:-win64-shipping)?(?:\.exe|_data|_rasapi32|_rasmancs|_be\.exe)(?![a-z])" }
+    @{ Why = "folder or key with exactly the game's name"; Rx = "(?i)[\\/]$NameRx(?: playtest| demo)?(?=[\\/`"]|\s*$)" }
+    @{ Why = "shortcut with the game's name"; Rx = "(?i)[\\/]$NameRx(?: playtest| demo)?\.(?:url|lnk)\s*$" }
+)
+$OwnFilesRx = '(?i)[\\/]Users[\\/][^\\/]+[\\/](?:OneDrive[^\\/]*[\\/])?(?:Videos|Pictures|Music|Downloads|Desktop)[\\/]'
+
+function Get-MatchReason([string]$Text, [switch]$Content) {
+    # Sure = clearly the game's. Check = a person should look first.
+    if (-not $Content -and $Text -match $OwnFilesRx -and $Text -notmatch '(?i)\.(?:url|lnk)\s*$') { return [pscustomobject]@{ Sure = $false; Why = 'in a personal folder - could be your own recording or download' } }
+    if ($Cfg.InstallRx -and $Text -match $Cfg.InstallRx) { return [pscustomobject]@{ Sure = $true; Why = "the game's install folder" } }
+    foreach ($q in $SureRx) { if ($Text -match $q.Rx) { return [pscustomobject]@{ Sure = $true; Why = $q.Why } } }
+    if ($Text -match "(?i)$NameRx") { return [pscustomobject]@{ Sure = $false; Why = 'mentions the name, but may belong to something else' } }
+    [pscustomobject]@{ Sure = $false; Why = 'contains the ID number only - could be a coincidence' }
+}
+
+# ============================== REMEMBER THE GAME =============================
+$GenericExe = @('unitycrashhandler64.exe', 'unitycrashhandler32.exe', 'crashreportclient.exe', 'vc_redist.x64.exe', 'vc_redist.x86.exe',
+                'dxsetup.exe', 'easyanticheat_eos_setup.exe', 'easyanticheat_setup.exe', 'unins000.exe', 'uninstall.exe', 'setup.exe', 'launcher.exe')
+$EacLauncher = 'start_protected_game.exe'                                     # used by ROB RUN and every other Easy Anti-Cheat game
+
+function Get-GameFingerprint([string[]]$Libraries) {
+    # Reads Steam's own records: which folder is ROB RUN's, and which .exe files are in it.
+    $dirs = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $exes = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($l in $Libraries) {
+        $apps = [IO.Path]::Combine($l, 'steamapps'); $common = [IO.Path]::Combine($apps, 'common')
+        if (-not [IO.Directory]::Exists($apps)) { continue }
+        $mine = @(); $others = @()
+        foreach ($f in [IO.Directory]::GetFiles($apps, 'appmanifest_*.acf')) {
+            $m = $null; try { $m = [regex]::Match([IO.File]::ReadAllText($f), '(?i)"installdir"\s+"([^"\\/:*?<>|]+)"') } catch {}
+            if (-not $m -or -not $m.Success) { continue }
+            $n = $m.Groups[1].Value.Trim()
+            if (-not $n -or $n -match '^\.+$') { continue }
+            if ([IO.Path]::GetFileName($f) -match "^appmanifest_(?:$idAlt)\.acf$") { $mine += $n } else { $others += $n }
+        }
+        if ([IO.Directory]::Exists($common)) { foreach ($d in [IO.Directory]::GetDirectories($common)) { $n = [IO.Path]::GetFileName($d); if ($n -match "(?i)^$NameRx(?: playtest| demo)?$") { $mine += $n } } }
+        foreach ($n in $mine) { if ($others -notcontains $n) { [void]$dirs.Add([IO.Path]::Combine($common, $n)) } }   # a folder shared with another game is never taken
+    }
+    foreach ($d in $dirs) {
+        if (-not [IO.Directory]::Exists($d)) { continue }
+        try { foreach ($f in [IO.Directory]::EnumerateFiles($d, '*.exe', [IO.SearchOption]::AllDirectories)) {
+            $n = [IO.Path]::GetFileName($f); if ($GenericExe -notcontains $n) { [void]$exes.Add($n) } } } catch {}
+    }
+    @{ Dirs = @($dirs); Exes = @($exes) }
+}
+
+function Get-ExeReason([string]$Exe) {
+    if ($Exe -match "(?i)$NameRx") { return [pscustomobject]@{ Sure = $true; Why = "the game's program file" } }
+    if ($Exe -eq $EacLauncher) { return [pscustomobject]@{ Sure = $false; Why = 'Easy Anti-Cheat launcher - every game that uses it shares this entry' } }
+    [pscustomobject]@{ Sure = $false; Why = "same file name as the game's $Exe - another program could use that name too" }
+}
+
+function Select-ExeEntries([string[]]$Names, [string[]]$Exes, [string]$Kind) {
+    # Picks entries that Windows names after an .exe. Kind: Prefetch, Tracing, Exact, Crash.
+    foreach ($n in $Names) {
+        if ($n -match $Pattern) { continue }                                  # already found by name
+        foreach ($x in $Exes) {
+            $base = [IO.Path]::GetFileNameWithoutExtension($x)
+            $hit = switch ($Kind) {
+                'Prefetch' { $u = if ($x.Length -gt 29) { $x.Substring(0, 29) } else { $x }; $n.StartsWith("$u-", $OIC) }
+                'Tracing'  { $n -eq "${base}_RASAPI32" -or $n -eq "${base}_RASMANCS" }
+                'Exact'    { $n -eq $x }
+                'Crash'    { $n.StartsWith("AppCrash_${x}_", $OIC) -or $n.StartsWith("AppHang_${x}_", $OIC) -or $n.StartsWith("$x.", $OIC) }
+            }
+            if ($hit) { [pscustomobject]@{ Name = $n; Reason = (Get-ExeReason $x) }; break }
+        }
+    }
+}
+
+# ============================== SAFETY BACKUP / UNDO ==========================
+$BackupName = 'GameCleanupBackup'
+
+function Get-BackupRoot([string]$Path) { if ($Cfg.BackupBase) { $Cfg.BackupBase } else { [IO.Path]::Combine([IO.Path]::GetPathRoot($Path), $BackupName) } }
+
+function Protect-BackupRoot([string]$Root) {
+    # Only Administrators and SYSTEM may touch the backup, so nobody can plant files for UNDO to restore.
+    if (-not $IsWin) { return }
+    & icacls.exe $Root /setowner '*S-1-5-32-544' 2>$null | Out-Null
+    & icacls.exe $Root /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "could not lock down $Root" }
+}
+
+function Test-BackupRoot([string]$Root) {
+    if (-not [IO.Directory]::Exists($Root)) { return $false }
+    if ([IO.File]::GetAttributes($Root) -band [IO.FileAttributes]::ReparsePoint) { return $false }
+    if (-not $IsWin) { return $true }
+    $acl = Get-Acl -LiteralPath $Root
+    $acl.AreAccessRulesProtected -and $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -in 'S-1-5-32-544', 'S-1-5-18'
+}
+
+function Get-RunDir([string]$Root) {
+    $d = [IO.Path]::Combine($Root, $Cfg.BackupId)
+    if (-not [IO.Directory]::Exists($d)) {
+        if ([IO.Directory]::Exists($Root)) { if (-not (Test-BackupRoot $Root)) { throw "$Root already exists and was not made by this tool" } }
+        else { [void][IO.Directory]::CreateDirectory($Root); Protect-BackupRoot $Root }
+        [void][IO.Directory]::CreateDirectory($d)
+    }
+    $d
+}
+
+function Add-BackupRecord([string]$Dir, [hashtable]$Record) {
+    [IO.File]::AppendAllText([IO.Path]::Combine($Dir, 'log.jsonl'), ((New-Object psobject -Property $Record) | ConvertTo-Json -Compress) + "`n")
+}
+
+function Get-SystemRunDir { Get-RunDir (Get-BackupRoot "$env:SystemDrive\") }
+
+function New-BackupName([string]$Prefix) { $Cfg.BackupN++; '{0}{1:D5}' -f $Prefix, $Cfg.BackupN }
+
+function Move-ToBackup([string]$Path) {
+    # Same-drive move: instant, needs no extra space. The record is written first, so a crash cannot lose track of a file.
+    $info = $null; try { $info = Get-Item -LiteralPath $Path -Force -ErrorAction Stop } catch { return }
+    $isDir  = [bool]($info.Attributes -band [IO.FileAttributes]::Directory)
+    $isLink = [bool]($info.Attributes -band [IO.FileAttributes]::ReparsePoint)
+    $full = $info.FullName
+    try { $run = Get-RunDir (Get-BackupRoot $full) } catch { $Stats.Failed++; Write-Warning "    Not deleted, no backup possible: $full - $($_.Exception.Message)"; return }
+    $name = New-BackupName 'f'
+    Add-BackupRecord $run @{ Type = 'file'; From = $full; Item = $name }
+    try {
+        $to = [IO.Path]::Combine($run, $name)
+        if ($isDir) { [IO.Directory]::Move($full, $to) } else { [IO.File]::Move($full, $to) }
+        $Stats.Removed++; return
+    } catch {}
+    if ($isDir -and -not $isLink) {                                           # something inside is in use: move what can be moved
+        $kids = @(); try { $kids = @($info.GetFileSystemInfos()) } catch {}
+        if ($kids.Count) {
+            foreach ($c in $kids) { Move-ToBackup $c.FullName }
+            try { [IO.Directory]::Delete($full, $false); return } catch {}
+        }
+    }
+    $Cfg.Pending.Add($full); Write-Host "    In use, waiting: $full" -ForegroundColor Yellow
+}
+
+function ConvertTo-RegHex([byte[]]$Bytes) { (@($Bytes | ForEach-Object { $_.ToString('x2') }) -join ',') }
+
+function ConvertTo-RegLine([string]$Name, [string]$Kind, $Value) {
+    # One line of a .reg file. Everything is written as raw bytes, so no escaping or code-page problems.
+    $u = [Text.Encoding]::Unicode
+    $n = if ($Name -eq '') { '@' } else { '"' + ($Name -replace '\\', '\\' -replace '"', '\"') + '"' }
+    switch ($Kind) {
+        'String'       { return "$n=hex(1):" + (ConvertTo-RegHex $u.GetBytes("$Value`0")) }
+        'ExpandString' { return "$n=hex(2):" + (ConvertTo-RegHex $u.GetBytes("$Value`0")) }
+        'Binary'       { return "$n=hex:" + (ConvertTo-RegHex ([byte[]]$Value)) }
+        'DWord'        { return "$n=dword:" + ('{0:x8}' -f [int]$Value) }
+        'QWord'        { return "$n=hex(b):" + (ConvertTo-RegHex ([BitConverter]::GetBytes([long]$Value))) }
+        'MultiString'  { return "$n=hex(7):" + (ConvertTo-RegHex $u.GetBytes((-join @($Value | ForEach-Object { "$_`0" })) + "`0")) }
+        'None'         { return "$n=hex(0):" + (ConvertTo-RegHex ([byte[]]$Value)) }
+    }
+    throw "unsupported registry type $Kind"
+}
+
+function Backup-RegKey([string]$Full) {
+    $run = Get-SystemRunDir; $name = (New-BackupName 'r') + '.reg'; $file = [IO.Path]::Combine($run, $name)
+    & reg.exe export $Full $file /y 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0 -or -not [IO.File]::Exists($file)) { throw 'registry backup failed' }
+    Add-BackupRecord $run @{ Type = 'reg'; From = $Full; Item = $name }
+}
+
+function Backup-RegValue($V, $Key) {
+    $line = ConvertTo-RegLine $V.Name "$($Key.GetValueKind($V.Name))" ($Key.GetValue($V.Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames))
+    $run = Get-SystemRunDir; $name = (New-BackupName 'v') + '.reg'
+    [IO.File]::WriteAllText([IO.Path]::Combine($run, $name), "Windows Registry Editor Version 5.00`r`n`r`n[$($V.Key)]`r`n$line`r`n", [Text.Encoding]::Unicode)
+    Add-BackupRecord $run @{ Type = 'reg'; From = "$($V.Label)"; Item = $name }
+}
+
+function Get-BackupRoots {
+    if ($Cfg.BackupBase) { $c = @($Cfg.BackupBase) }
+    else { $c = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction SilentlyContinue | ForEach-Object { $_.DeviceID + '\' + $BackupName }) }
+    @($c | Where-Object { Test-BackupRoot $_ })
+}
+
+function Test-ParentLink([string]$Path) {
+    # True if any folder above Path is a link, so UNDO cannot be steered somewhere else.
+    $d = [IO.Path]::GetDirectoryName($Path)
+    while ($d) {
+        try { if ([IO.File]::GetAttributes($d) -band [IO.FileAttributes]::ReparsePoint) { return $true } } catch {}
+        $d = [IO.Path]::GetDirectoryName($d)
+    }
+    $false
+}
+
+function Restore-Item1([string]$Dir, $Rec) {
+    $src = [IO.Path]::Combine($Dir, [IO.Path]::GetFileName($Rec.Item))
+    $isDir = [IO.Directory]::Exists($src)
+    if (-not $isDir -and -not [IO.File]::Exists($src)) { return 'gone' }      # never moved, or already restored
+    switch ($Rec.Type) {
+        'file' {
+            if (Test-ParentLink $Rec.From) { throw 'its folder is now a link' }
+            if ([IO.Directory]::Exists($Rec.From) -or [IO.File]::Exists($Rec.From)) { throw 'something new is already there' }
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Rec.From))
+            if ($isDir) { [IO.Directory]::Move($src, $Rec.From) } else { [IO.File]::Move($src, $Rec.From) }
+        }
+        'copy' { if (Test-ParentLink $Rec.From) { throw 'its folder is now a link' }; [IO.File]::Copy($src, $Rec.From, $true); [IO.File]::Delete($src) }
+        'reg'  {
+            $t = [IO.File]::ReadAllText($src)
+            # A user who was signed out during cleanup may be signed in now (or the other way round).
+            $m = [regex]::Match($t, '(?m)^\[HKEY_USERS\\(RRC_)?([^\\\]]+)')
+            if ($m.Success) {
+                $old = $m.Groups[1].Value + $m.Groups[2].Value; $sid = $m.Groups[2].Value
+                $new = @($sid, "RRC_$sid") | Where-Object { Test-Path -LiteralPath "Registry::HKEY_USERS\$_" } | Select-Object -First 1
+                if (-not $new) { throw 'that user account is not available' }
+                if ($new -ne $old) { $t = $t -replace ('(?m)^\[HKEY_USERS\\' + [regex]::Escape($old) + '(?=[\\\]])'), "[HKEY_USERS\$new"; [IO.File]::WriteAllText($src, $t, [Text.Encoding]::Unicode) }
+            }
+            & reg.exe import $src 2>$null | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'registry import failed' }
+            [IO.File]::Delete($src)
+        }
+        'task' {
+            $path = $Rec.From.Substring(0, $Rec.From.LastIndexOf('\') + 1); $leaf = $Rec.From.Substring($path.Length)
+            Register-ScheduledTask -TaskName $leaf -TaskPath $path -Xml ([IO.File]::ReadAllText($src)) -ErrorAction Stop | Out-Null
+            [IO.File]::Delete($src)
+        }
+    }
+    'ok'
+}
+
+function Restore-Backup([string[]]$Roots) {
+    $ok = 0; $bad = 0
+    foreach ($root in $Roots) {
+        foreach ($run in @([IO.Directory]::GetDirectories($root) | Sort-Object -Descending)) {
+            $log = [IO.Path]::Combine($run, 'log.jsonl')
+            if (-not [IO.File]::Exists($log)) { continue }
+            $recs = @([IO.File]::ReadAllLines($log) | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json }); [Array]::Reverse($recs)
+            $left = 0
+            foreach ($rec in $recs) {
+                if ($rec.Type -eq 'point') { continue }
+                try { if ((Restore-Item1 $run $rec) -eq 'ok') { $ok++ } } catch { $bad++; $left++; Write-Warning "    Not restored: $($rec.From) - $($_.Exception.Message)" }
+            }
+            if ($left -eq 0) { Remove-TreeCore $run }
+        }
+        if ([IO.Directory]::GetFileSystemEntries($root).Count -eq 0) { Remove-TreeCore $root }
+    }
+    [pscustomobject]@{ Restored = $ok; Failed = $bad }
+}
+
+function Clear-Backup([string[]]$Roots) {
+    # Deletes the backup for good, plus the restore points this tool made.
+    foreach ($root in $Roots) {
+        foreach ($log in [IO.Directory]::GetFiles($root, 'log.jsonl', [IO.SearchOption]::AllDirectories)) {
+            foreach ($line in [IO.File]::ReadAllLines($log)) {
+                $rec = $null; try { $rec = $line | ConvertFrom-Json } catch {}
+                if ($IsWin -and $rec -and $rec.Type -eq 'point') { [void][RobRunCleaner.Native]::SRRemoveRestorePoint([int]$rec.Item) }
+            }
+        }
+        Remove-TreeCore $root
+    }
+}
+
+function New-RestorePoint {
+    # Returns the new restore point's number, or $null. Windows normally allows one per day; that limit is lifted for this call only.
+    $k = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore'; $n = 'SystemRestorePointCreationFrequency'
+    $old = (Get-ItemProperty -LiteralPath $k -Name $n -ErrorAction SilentlyContinue).$n
+    try {
+        $before = @(Get-ComputerRestorePoint -ErrorAction Stop | ForEach-Object { $_.SequenceNumber })
+        Set-ItemProperty -LiteralPath $k -Name $n -Value 0 -Type DWord -ErrorAction Stop
+        Checkpoint-Computer -Description 'Before Game Cleanup' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop -WarningAction SilentlyContinue
+        Get-ComputerRestorePoint -ErrorAction Stop | Where-Object { $before -notcontains $_.SequenceNumber } | ForEach-Object { $_.SequenceNumber } | Select-Object -Last 1
+    } catch { $null }
+    finally {
+        if ($null -eq $old) { Remove-ItemProperty -LiteralPath $k -Name $n -ErrorAction SilentlyContinue } else { Set-ItemProperty -LiteralPath $k -Name $n -Value $old -ErrorAction SilentlyContinue }
+    }
 }
 
 # ============================== SAFETY + DELETE ===============================
@@ -113,7 +393,7 @@ function Remove-TreeCore([string]$Path) {
 
 function Remove-Tree([string]$Path) {
     if (-not (Test-SafeTarget $Path)) { $Stats.Skipped++; Write-Warning "    Protected, skipped: $Path"; return }
-    Remove-TreeCore $Path
+    if ($Cfg.BackupId) { Move-ToBackup $Path } else { Remove-TreeCore $Path }
 }
 
 # ============================== CONTENT HELPERS ===============================
@@ -123,7 +403,7 @@ function Get-BytesText([byte[]]$b) {
     $u.GetString($b) + "`n" + $u.GetString($b, 1, $b.Length - 1) + "`n" + [Text.Encoding]::GetEncoding(28591).GetString($b)
 }
 
-function Get-FileMention([string]$Path, [long]$MaxBytes = 8MB) {
+function Get-FileMention([string]$Path, [long]$MaxBytes = 8MB, [hashtable]$Reason) {
     # Returns a short snippet around the first match, or $null.
     try {
         $fi = New-Object IO.FileInfo $Path
@@ -132,6 +412,7 @@ function Get-FileMention([string]$Path, [long]$MaxBytes = 8MB) {
     } catch { return $null }
     $m = [regex]::Match($t, $Pattern)
     if (-not $m.Success) { return $null }
+    if ($Reason) { $Reason.Value = Get-MatchReason $t -Content }
     $s = [Math]::Max(0, $m.Index - 30)
     (($t.Substring($s, [Math]::Min(80, $t.Length - $s))) -replace '[^\x20-\x7E]', ' ' -replace '\s{2,}', ' ').Trim()
 }
@@ -197,8 +478,9 @@ function Invoke-FileScan([string[]]$Roots, [string[]]$TextZones, [string[]]$Skip
 
 function Get-ContentHits($List, [long]$Max = 8MB) {
     foreach ($p in $List) {
-        $snip = Get-FileMention $p $Max
-        if ($snip) { [pscustomobject]@{ Path = $p; Snippet = $snip } }
+        $why = @{}
+        $snip = Get-FileMention $p $Max $why
+        if ($snip) { [pscustomobject]@{ Path = $p; Snippet = $snip; Reason = $why.Value } }
     }
 }
 
@@ -212,24 +494,19 @@ function Get-BinHits($List) {
     }
 }
 
-function Get-PrefetchHits([string[]]$NameHits, [string]$PrefetchDir) {
-    $generic = @('unitycrashhandler64.exe', 'unitycrashhandler32.exe', 'crashreportclient.exe', 'vc_redist.x64.exe',
-                 'vc_redist.x86.exe', 'dxsetup.exe', 'easyanticheat_eos_setup.exe', 'easyanticheat_setup.exe')
-    $exe = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-    foreach ($h in $NameHits) {
-        if ($h -like '*.exe') { [void]$exe.Add([IO.Path]::GetFileName($h)) }
-        elseif ([IO.Directory]::Exists($h)) {
-            try { foreach ($f in [IO.Directory]::EnumerateFiles($h, '*.exe', [IO.SearchOption]::AllDirectories)) { [void]$exe.Add([IO.Path]::GetFileName($f)) } } catch {}
-        }
+function Get-ExeFileHits([string]$WinDir, $Profiles, [string]$ProgData) {
+    # Prefetch files and crash reports that Windows names after the game's .exe.
+    $exes = @(@($Cfg.Exes) + $EacLauncher | Select-Object -Unique)
+    $spots = @(@{ Dir = [IO.Path]::Combine($WinDir, 'Prefetch'); Kind = 'Prefetch' })
+    foreach ($b in @($ProgData) + @($Profiles | ForEach-Object { [IO.Path]::Combine($_.Path, 'AppData', 'Local') })) {
+        if (-not $b) { continue }
+        foreach ($q in 'ReportArchive', 'ReportQueue') { $spots += @{ Dir = [IO.Path]::Combine($b, 'Microsoft', 'Windows', 'WER', $q); Kind = 'Crash' } }
+        $spots += @{ Dir = [IO.Path]::Combine($b, 'CrashDumps'); Kind = 'Crash' }
     }
-    [void]$exe.Add('start_protected_game.exe')                                # EAC launcher used by ROB RUN
-    $prefixes = @($exe | Where-Object { $generic -notcontains $_.ToLowerInvariant() } | ForEach-Object {
-        $u = $_.ToUpperInvariant(); if ($u.Length -gt 29) { $u.Substring(0, 29) } else { $u } })
-    if (-not $PrefetchDir -or -not [IO.Directory]::Exists($PrefetchDir)) { return }
-    foreach ($pf in [IO.Directory]::GetFiles($PrefetchDir, '*.pf')) {
-        $n = [IO.Path]::GetFileName($pf)
-        if ($n -match $Pattern) { continue }                                  # already in name hits
-        foreach ($pre in $prefixes) { if ($n.StartsWith("$pre-", $OIC)) { $pf; break } }
+    foreach ($spot in $spots) {
+        if (-not [IO.Directory]::Exists($spot.Dir)) { continue }
+        $names = @(); try { $names = @([IO.Directory]::GetFileSystemEntries($spot.Dir) | ForEach-Object { [IO.Path]::GetFileName($_) }) } catch {}
+        foreach ($h in @(Select-ExeEntries $names $exes $spot.Kind)) { [pscustomobject]@{ Path = [IO.Path]::Combine($spot.Dir, $h.Name); Reason = $h.Reason } }
     }
 }
 
@@ -326,38 +603,71 @@ function Get-VdfCandidates([string[]]$SteamRoots, [string[]]$Libraries) {
 
 function Write-VdfCandidate($c) {
     try {
+        if ($Cfg.BackupId) {
+            $run = Get-RunDir (Get-BackupRoot $c.Path); $name = New-BackupName 'c'
+            [IO.File]::Copy($c.Path, [IO.Path]::Combine($run, $name)); Add-BackupRecord $run @{ Type = 'copy'; From = $c.Path; Item = $name }
+        }
         [IO.File]::WriteAllText($c.Path, $c.NewText, (New-Object Text.UTF8Encoding($c.Bom)))
         $Stats.Removed++; Write-Host "    Cleaned: $($c.Path)" -ForegroundColor Green
     } catch { $Stats.Failed++; Write-Warning "    Could not write: $($c.Path) - $($_.Exception.Message)" }
 }
 
 # ============================== REGISTRY ======================================
-$SkipKeyRx  = '(?i)\\Schedule\\TaskCache\\|\\Windows Defender\\|\\FirewallPolicy\\FirewallRules$'
-$PromoteRx  = '(?i)^(.*\\GameConfigStore\\Children\\[^\\]+)$|^(.*\\CurrentVersion\\Uninstall\\[^\\]+)$|^(.*\\Valve\\Steam\\Apps\\[^\\]+)$'
+$SkipKeyRx  = '(?i)\\Schedule\\TaskCache\\|\\Windows Defender\\|\\FirewallPolicy\\FirewallRules$|\\Control\\Session Manager$'
+$PromoteRx  = '(?i)\\GameConfigStore\\Children\\[^\\]+$|\\Audio\\PolicyConfig\\PropertyStore\\[^\\]+$'   # one key per program, holding its path: take the whole key
+$OtherAppRx = '(?i)\\CurrentVersion\\Uninstall\\[^\\]+$|\\Valve\\Steam\\Apps\\[^\\]+$'                     # one key per program: take it only if the program IS the game
 
-function ConvertFrom-RegQuery([string[]]$Lines, $Keys, $Values) {
+function Test-OwnEntry([string]$Name, [string]$Data) {
+    # Does this value prove that an uninstall / Steam entry is the game's own (not just a mention)?
+    if ($Name -in 'DisplayName', 'Name') { return $Data -match "(?i)^\s*$NameRx(?:\s+(?:playtest|demo|beta))?\s*$" }
+    if ($Name -in 'UninstallString', 'QuietUninstallString') { return $Data -match "(?i)steam://uninstall/(?:$idAlt)(?!\d)" }
+    if ($Name -eq 'InstallLocation') { return $Data -match "(?i)[\\/]$NameRx[\\/`"\s]*$" -or ($Cfg.InstallRx -and $Data -match $Cfg.InstallRx) }
+    $false
+}
+
+function ConvertFrom-RegQuery([string[]]$Lines, $Keys, $Values, $Kept) {
+    # Keys:   path -> reason (whole key goes).  Values: id -> single value.  Kept: other programs' entries, left alone.
     $key = $null
     foreach ($line in $Lines) {
         if ($line -match '^HKEY_') {
             $key = $line.TrimEnd()
             if ($key -match $SkipKeyRx) { continue }
             $leaf = ($key -split '\\')[-1]
-            if ($leaf -match $Pattern -or ($key -match '\\UserAssist\\' -and $leaf -match $RotPattern)) { [void]$Keys.Add($key) }
+            if ($leaf -match $Pattern) { if (-not $Keys.ContainsKey($key)) { $Keys[$key] = Get-MatchReason $key } }
+            elseif ($key -match '\\UserAssist\\' -and $leaf -match $RotPattern) { if (-not $Keys.ContainsKey($key)) { $Keys[$key] = Get-MatchReason (ConvertTo-Rot13 $key) } }
             continue
         }
         if (-not $key -or $key -match $SkipKeyRx) { continue }
         if ($line -notmatch '^ {4}(.+?) {4}(REG_[A-Z_]+)(?: {4}(.*))?$') { continue }
         $name = $Matches[1]; $data = $Matches[3]
-        if ($name -eq 'PendingFileRenameOperations') { continue }             # never touch pending OS file operations
         $isUA = $key -match '\\UserAssist\\'
         if (-not ("$name $data" -match $Pattern -or ($isUA -and $name -match $RotPattern))) { continue }
-        if ($key -match $PromoteRx) { [void]$Keys.Add($key); continue }       # whole entry belongs to the game
+        if ($key -match $OtherAppRx) {
+            if (Test-OwnEntry $name $data) { $Keys[$key] = [pscustomobject]@{ Sure = $true; Why = "the game's own entry" } } else { $Kept["$key"] = "$name = $data" }
+            continue
+        }
+        $clear = if ($isUA) { ConvertTo-Rot13 $name } else { $name }
+        $why = Get-MatchReason $clear
+        if (-not $why.Sure -and $data) { $d = Get-MatchReason $data; if ($d.Sure -or $clear -notmatch $Pattern) { $why = $d } }
+        if ($key -match $PromoteRx) { if (-not $Keys.ContainsKey($key) -or $why.Sure) { $Keys[$key] = $why }; continue }
         if ($name -eq '(Default)') { $name = '' }
         $id = "$key|$name"
         if (-not $Values.ContainsKey($id)) {
-            $shown = if ($isUA) { ConvertTo-Rot13 $name } elseif ($name -eq '') { '(Default)' } else { $name }
-            $Values[$id] = [pscustomobject]@{ Key = $key; Name = $name; Label = "$key -> $shown" }
+            $shown = if ($name -eq '') { '(Default)' } else { $clear }
+            $Values[$id] = [pscustomobject]@{ Key = $key; Name = $name; Label = "$key -> $shown"; Reason = $why }
         }
+    }
+}
+
+function Get-ExeRegKeys {
+    # Windows diagnostic keys named after an .exe (network tracing, memory-leak checks).
+    $exes = @(@($Cfg.Exes) + $EacLauncher | Select-Object -Unique)
+    foreach ($t in @(@('SOFTWARE\Microsoft\Tracing', 'Tracing'), @('SOFTWARE\WOW6432Node\Microsoft\Tracing', 'Tracing'),
+                     @('SOFTWARE\Microsoft\RADAR\HeapLeakDetection\DiagnosedApplications', 'Exact'))) {
+        $k = Get-Item -LiteralPath "Registry::HKEY_LOCAL_MACHINE\$($t[0])" -ErrorAction SilentlyContinue
+        if (-not $k) { continue }
+        foreach ($h in @(Select-ExeEntries $k.GetSubKeyNames() $exes $t[1])) { [pscustomobject]@{ Key = "HKEY_LOCAL_MACHINE\$($t[0])\$($h.Name)"; Reason = $h.Reason } }
+        $k.Close()
     }
 }
 
@@ -374,11 +684,12 @@ function Initialize-RegTerms {
 }
 
 function Get-TopKeys($Keys) {
-    $top = New-Object System.Collections.Generic.List[string]
-    foreach ($k in @($Keys | Sort-Object Length)) {
+    # Drops keys that sit inside another listed key.
+    $top = New-Object System.Collections.Generic.List[object]
+    foreach ($k in @($Keys.Keys | Sort-Object Length)) {
         $covered = $false
-        foreach ($t in $top) { if ($k.Equals($t, $OIC) -or $k.StartsWith("$t\", $OIC)) { $covered = $true; break } }
-        if (-not $covered) { $top.Add($k) }
+        foreach ($t in $top) { if ($k.StartsWith("$($t.Key)\", $OIC)) { $covered = $true; break } }
+        if (-not $covered) { $top.Add([pscustomobject]@{ Key = $k; Reason = $Keys[$k] }) }
     }
     $top
 }
@@ -386,7 +697,7 @@ function Get-TopKeys($Keys) {
 function Get-OrphanValues($Values, $TopKeys) {
     foreach ($v in $Values) {
         $covered = $false
-        foreach ($t in $TopKeys) { if ($v.Key.Equals($t, $OIC) -or $v.Key.StartsWith("$t\", $OIC)) { $covered = $true; break } }
+        foreach ($t in $TopKeys) { if ($v.Key.Equals($t.Key, $OIC) -or $v.Key.StartsWith("$($t.Key)\", $OIC)) { $covered = $true; break } }
         if (-not $covered) { $v }
     }
 }
@@ -413,7 +724,7 @@ function Remove-RegKey([string]$Full) {
         if (-not $k) { return }
         $leaf = $r.Sub.Substring($i + 1)
         $c = $k.OpenSubKey($leaf)
-        if ($c) { $c.Close(); $k.DeleteSubKeyTree($leaf, $false); $Stats.Removed++; Write-Host "    Removed key: $Full" -ForegroundColor Green }
+        if ($c) { $c.Close(); if ($Cfg.BackupId) { Backup-RegKey $Full }; $k.DeleteSubKeyTree($leaf, $false); $Stats.Removed++; Write-Host "    Removed key: $Full" -ForegroundColor Green }
         $k.Close()
     } catch { $Stats.Failed++; Write-Warning "    Could not delete key: $Full - $($_.Exception.Message)" }
     finally { $r.Base.Close() }
@@ -425,7 +736,7 @@ function Remove-RegValue($V) {
     try {
         $k = $r.Base.OpenSubKey($r.Sub, $true)
         if ($k) {
-            if ($k.GetValueNames() -contains $V.Name) { $k.DeleteValue($V.Name); $Stats.Removed++; Write-Host "    Removed value: $($V.Label)" -ForegroundColor Green }
+            if ($k.GetValueNames() -contains $V.Name) { if ($Cfg.BackupId) { Backup-RegValue $V $k }; $k.DeleteValue($V.Name); $Stats.Removed++; Write-Host "    Removed value: $($V.Label)" -ForegroundColor Green }
             $k.Close()
         }
     } catch { $Stats.Failed++; Write-Warning "    Could not delete value: $($V.Label) - $($_.Exception.Message)" }
@@ -521,19 +832,20 @@ function Get-EacGameLogs($Profiles) {
 function Invoke-FullScan($Profiles, [switch]$Quiet) {
     $drives = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction SilentlyContinue | ForEach-Object { $_.DeviceID + '\' })
     $zones  = @($Profiles | ForEach-Object { "$($_.Path)\AppData\" }) + @("$env:ProgramData\", "$env:SystemRoot\Temp\")
-    $skip   = @("$env:SystemRoot\WinSxS", "$env:SystemRoot\servicing", "$env:SystemRoot\Installer")
+    $skip   = @("$env:SystemRoot\WinSxS", "$env:SystemRoot\servicing", "$env:SystemRoot\Installer") + @($drives | ForEach-Object { $_ + $BackupName })
     $fs     = Invoke-FileScan -Roots $drives -TextZones $zones -SkipDirs $skip -Quiet:$Quiet
     if (-not $Quiet) { Write-Host '  Reading shortcuts, jump lists, Recycle Bin and log/config files...' }
 
-    $S = [ordered]@{}
+    $S = [ordered]@{}                                                        # note: $S and $s are the same variable in PowerShell - no loop here may use $s
     $S.Drives     = $drives
     $S.Unreadable = $fs.Unreadable
-    $S.Names      = @($fs.Names | Sort-Object)
+    $found        = @($fs.Names) + @($Cfg.InstallDirs | Where-Object { [IO.Directory]::Exists($_) -and @($fs.Names) -notcontains $_ -and (Test-SafeTarget $_) })
+    $S.Names      = @($found | Sort-Object | ForEach-Object { [pscustomobject]@{ Path = $_; Reason = (Get-MatchReason $_) } })
     $S.Lnk        = @(Get-ContentHits $fs.Lnk 2MB)
-    $S.Jump       = @(Get-ContentHits $fs.Jump 32MB)
+    $S.Jump       = @(Get-ContentHits $fs.Jump 32MB | Select-Object Path, Snippet)
     $S.Bin        = @(Get-BinHits $fs.Bin)
-    $S.Text       = @(Get-ContentHits $fs.Text 8MB)
-    $S.Prefetch   = @(Get-PrefetchHits $S.Names "$env:SystemRoot\Prefetch")
+    $S.Text       = @(Get-ContentHits $fs.Text 8MB | ForEach-Object { $_.Reason = [pscustomobject]@{ Sure = $false; Why = 'mentions the game, but the file can also hold other programs'' data' }; $_ })
+    $S.ExeFiles   = @(Get-ExeFileHits $env:SystemRoot $Profiles $env:ProgramData)
     $S.EacLogs    = @(Get-EacGameLogs $Profiles)
 
     if (-not $Quiet) { Write-Host '  Checking processes, services, tasks, firewall, Defender...' }
@@ -549,15 +861,18 @@ function Invoke-FullScan($Profiles, [switch]$Quiet) {
     $mp = $null; try { $mp = Get-MpPreference -ErrorAction Stop } catch {}
     $S.Defender = @(@($mp.ExclusionPath) + @($mp.ExclusionProcess) | Where-Object { $_ -and $_ -match $Pattern })
 
-    $keys = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $keys = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
     $vals = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
+    $kept = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
     foreach ($root in @('HKLM\SOFTWARE', 'HKLM\SYSTEM\CurrentControlSet', 'HKU')) {
         foreach ($term in $Cfg.RegTerms) {
             if (-not $Quiet) { Write-Host "  Registry $root : '$term'" }
-            ConvertFrom-RegQuery @(& reg.exe query $root /s /f $term 2>$null) $keys $vals
+            ConvertFrom-RegQuery @(& reg.exe query $root /s /f $term 2>$null) $keys $vals $kept
         }
     }
+    foreach ($h in @(Get-ExeRegKeys)) { if (-not $keys.ContainsKey($h.Key)) { $keys[$h.Key] = $h.Reason } }
     $S.RegKeys   = @(Get-TopKeys $keys)
+    $S.Kept      = @($kept.Keys | Where-Object { -not $keys.ContainsKey($_) } | ForEach-Object { "$_  ($($kept[$_]))" })
     $S.RegValues = @(Get-OrphanValues @($vals.Values) $S.RegKeys)
     if (-not $Quiet) { Write-Host '  Checking Explorer history lists...' }
     $S.Mru       = @(Get-MruHits)
@@ -568,24 +883,33 @@ function Invoke-FullScan($Profiles, [switch]$Quiet) {
     $S
 }
 
-function Get-TraceCount($S) {
-    $n = 0
-    foreach ($k in 'Names', 'Lnk', 'Jump', 'Bin', 'Text', 'Prefetch', 'EacLogs', 'Procs', 'Services', 'Tasks', 'Firewall', 'Defender', 'RegKeys', 'RegValues', 'Mru', 'Vdf') { $n += @($S[$k]).Count }
-    $n
-}
+$TraceKinds = 'Names', 'Lnk', 'Jump', 'Bin', 'Text', 'ExeFiles', 'EacLogs', 'Procs', 'Services', 'Tasks', 'Firewall', 'Defender', 'RegKeys', 'RegValues', 'Mru', 'Vdf'
+function Get-TraceCount($Result) { $n = 0; foreach ($k in $TraceKinds) { $n += @($Result[$k]).Count }; $n }
 
 # ============================== UI ============================================
-function Invoke-Review([string]$Title, $Items, [scriptblock]$Label, [scriptblock]$Action, [string]$Note) {
-    $Items = @($Items | Where-Object { $null -ne $_ })
-    if ($Items.Count -eq 0) { return }
+function Show-List([string]$Title, $Items, [scriptblock]$Label, [scriptblock]$Action, [string]$Note, [switch]$Doubtful) {
     Write-Host ''
-    Write-Host "=== $Title ($($Items.Count)) ===" -ForegroundColor Cyan
+    Write-Host "=== $Title ($($Items.Count)) ===" -ForegroundColor $(if ($Doubtful) { 'Yellow' } else { 'Cyan' })
     if ($Note) { Write-Host "  $Note" -ForegroundColor Yellow }
     $n = 0
-    foreach ($it in $Items) { $n++; Write-Host ('  [{0}] {1}' -f $n, (& $Label $it)) }
-    $a = Read-Host 'ALL = delete all listed | PICK = one by one | Enter = skip'
-    if ($a -eq 'ALL') { foreach ($it in $Items) { & $Action $it } }
-    elseif ($a -eq 'PICK') { foreach ($it in $Items) { if ((Read-Host "  Delete: $(& $Label $it)  (YES / Enter)") -eq 'YES') { & $Action $it } } }
+    foreach ($it in $Items) {
+        $n++; Write-Host ('  [{0}] {1}' -f $n, (& $Label $it.Item))
+        if ($it.Reason) { Write-Host "        why: $($it.Reason.Why)" -ForegroundColor DarkGray }
+    }
+    $a = Read-Host $(if ($Doubtful) { 'PICK = one by one (safest) | ALL = delete all listed | Enter = skip' } else { 'ALL = delete all listed | PICK = one by one | Enter = skip' })
+    if ($a -eq 'ALL') { foreach ($it in $Items) { & $Action $it.Item } }
+    elseif ($a -eq 'PICK') { foreach ($it in $Items) { if ((Read-Host "  Delete: $(& $Label $it.Item)  (YES / Enter)") -eq 'YES') { & $Action $it.Item } } }
+}
+
+function Invoke-Review([string]$Title, $Items, [scriptblock]$Label, [scriptblock]$Action, [string]$Note, [scriptblock]$Match) {
+    # Items that carry a Reason (or get one from $Match) are split: sure matches first, doubtful ones in their own list.
+    $all = @($Items | Where-Object { $null -ne $_ } | ForEach-Object {
+        $why = if ($Match) { Get-MatchReason (& $Match $_) } elseif ($_ -isnot [string] -and $_.Reason) { $_.Reason } else { $null }
+        [pscustomobject]@{ Item = $_; Reason = $why } })
+    $sure  = @($all | Where-Object { -not $_.Reason -or $_.Reason.Sure })
+    $check = @($all | Where-Object { $_.Reason -and -not $_.Reason.Sure })
+    if ($sure.Count)  { Show-List $Title $sure $Label $Action $Note }
+    if ($check.Count) { Show-List "$Title - CHECK THESE, may not be the game's" $check $Label $Action $Note -Doubtful }
 }
 
 function Confirm-Step([string]$Question, [string]$Word = 'YES') {
@@ -626,14 +950,39 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     Write-Warning 'Open PowerShell with "Run as administrator" and run this again.'; Stop-Pause; return
 }
 
-Write-Host ''
-Write-Host 'Before you continue:' -ForegroundColor Yellow
-Write-Host '  1. Steam > ROB RUN > Properties > General: turn OFF "Keep game saves in the Steam Cloud".'
-Write-Host '  2. Steam > ROB RUN > Manage > Uninstall (recommended; this tool also removes the folder).'
-Write-Host '  3. Close the game.'
-Read-Host 'Press Enter when done' | Out-Null
-
+# ---------------- Remember the game while it is still installed ----------------
 $steamProcs = 'steam', 'steamwebhelper', 'steamservice'
+$print = Get-GameFingerprint @(Get-SteamLibraries @(Get-SteamRoots))
+$Cfg.InstallDirs = @($print.Dirs); $Cfg.Exes = @($print.Exes)
+foreach ($n in @($Cfg.InstallDirs | ForEach-Object { [IO.Path]::GetFileName($_) } | Select-Object -Unique)) {
+    $rx = '[\\/]+common[\\/]+' + [regex]::Escape($n) + '(?=[\\/"%]|\s*$)'
+    $Cfg.InstallRx = if ($Cfg.InstallRx) { "$($Cfg.InstallRx)|$rx" } else { "(?i)$rx" }
+    if ($n -notmatch $Pattern) {                                              # Steam's folder name differs from the game's name: search for it too
+        $Pattern    += "|$rx"
+        $RotPattern += '|[\\/]+pbzzba[\\/]+' + [regex]::Escape((ConvertTo-Rot13 $n)) + '(?=[\\/]|\s*$)'
+        $Cfg.RegTerms = @($Cfg.RegTerms) + "common\$n" + ('pbzzba\' + (ConvertTo-Rot13 $n))
+    }
+}
+
+Write-Host ''
+if ($Cfg.InstallDirs.Count) { Write-Host "Game folder: $($Cfg.InstallDirs -join ', ')   Program files remembered: $($Cfg.Exes.Count)" -ForegroundColor Green }
+else { Write-Host 'The game is not installed right now. Leftovers are searched by name and Steam ID.' }
+Write-Host ''
+Write-Host 'Do this now:' -ForegroundColor Yellow
+Write-Host '  1. Close the game.'
+Write-Host '  2. Steam > ROB RUN > Properties > General: turn OFF "Keep game saves in the Steam Cloud".'
+if ($Cfg.InstallDirs.Count) {
+    Write-Host '  3. Uninstall it in Steam.'
+    if ((Read-Host 'Type UNINSTALL to open the Steam uninstall window, or press Enter if you did it yourself (or want this tool to remove the folder)') -eq 'UNINSTALL') {
+        foreach ($id in $AppIds) {
+            if (@(Get-SteamLibraries @(Get-SteamRoots) | Where-Object { [IO.File]::Exists([IO.Path]::Combine($_, 'steamapps', "appmanifest_$id.acf")) }).Count) {
+                try { Start-Process "steam://uninstall/$id" -ErrorAction Stop } catch { Write-Warning 'Could not open Steam. Uninstall it there yourself.' }
+            }
+        }
+        Read-Host 'Finish the uninstall in Steam, then press Enter' | Out-Null
+    }
+} else { Read-Host 'Press Enter when done' | Out-Null }
+
 while (Get-Process $steamProcs -ErrorAction SilentlyContinue) {
     if ((Read-Host 'Steam is running. Exit Steam and press Enter, or type KILL to force-close it') -eq 'KILL') {
         Get-Process $steamProcs -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2
@@ -646,43 +995,84 @@ $start    = Get-Date
 try {
     $mounted = @(Mount-UserHives $profiles)
     Initialize-RegTerms
+
+    $old = @(Get-BackupRoots)
+    if ($old.Count) {
+        Write-Host ''
+        Write-Host "A safety backup from an earlier run exists: $($old -join ', ')" -ForegroundColor Yellow
+        $a = Read-Host 'UNDO = put everything back | DELETE-BACKUP = delete it for good | Enter = keep it and continue'
+        if ($a -eq 'UNDO') {
+            $u = Restore-Backup $old
+            Write-Host "Put back: $($u.Restored)   Could not put back: $($u.Failed)" -ForegroundColor Cyan
+            Write-Host 'Services, firewall rules and Defender exclusions are not in this backup. Use the Windows restore point "Before Game Cleanup" for those.'
+            Stop-Pause; return
+        }
+        if ($a -eq 'DELETE-BACKUP') { Clear-Backup $old; Write-Host 'Backup deleted.' -ForegroundColor Green }
+    }
+
     Write-Host ''
     Write-Host 'Scanning (read-only). Large drives can take 10-40 minutes...' -ForegroundColor Cyan
-    $S = Invoke-FullScan $profiles
+    $Scan = Invoke-FullScan $profiles
 
     Write-Host ''
-    Write-Host ("Scan finished in {0:N0} min. Found {1} item(s). Unreadable folders skipped: {2}" -f ((Get-Date) - $start).TotalMinutes, (Get-TraceCount $S), $S.Unreadable) -ForegroundColor Cyan
+    Write-Host ("Scan finished in {0:N0} min. Found {1} item(s). Unreadable folders skipped: {2}" -f ((Get-Date) - $start).TotalMinutes, (Get-TraceCount $Scan), $Scan.Unreadable) -ForegroundColor Cyan
+    if ($Scan.Kept.Count) {
+        Write-Host ''
+        Write-Host 'Left alone - entries of other programs that only mention the game:'
+        foreach ($x in $Scan.Kept) { Write-Host "  $x" -ForegroundColor DarkGray }
+    }
+
+    if (Get-TraceCount $Scan) {
+        Write-Host ''
+        Write-Host 'Safety backup: deleted items are kept until you say so, and everything can be undone.' -ForegroundColor Cyan
+        if ((Read-Host 'Enter = make a backup (recommended) | NO = delete permanently right away') -ne 'NO') {
+            $Cfg.BackupId = (Get-Date).ToString('yyyyMMdd-HHmmss')
+            try { $run = Get-SystemRunDir } catch { Write-Warning "Cannot create the backup: $($_.Exception.Message). Nothing was deleted."; Stop-Pause; return }
+            Write-Host 'Creating a Windows restore point...'
+            $point = New-RestorePoint
+            if ($point) { Add-BackupRecord $run @{ Type = 'point'; From = 'Before Game Cleanup'; Item = "$point" }; Write-Host 'Restore point created.' -ForegroundColor Green }
+            else { Write-Host 'Windows could not make a restore point (System Restore is probably off). Files and registry are still backed up.' -ForegroundColor Yellow }
+        }
+    }
+    Write-Host ''
     Write-Host 'Review each list. Skip anything that is not ROB RUN.' -ForegroundColor Yellow
 
-    Invoke-Review 'Running game processes' $S.Procs { param($p) "$($p.ProcessName) (PID $($p.Id)) $($p.Path)" } {
-        param($p) try { Stop-Process -Id $p.Id -Force -ErrorAction Stop; $Stats.Removed++ } catch { $Stats.Failed++ } }
-    Invoke-Review 'Services' $S.Services { param($s) "$($s.Name) - $($s.DisplayName)" } {
-        param($s) Stop-Service -Name $s.Name -Force -ErrorAction SilentlyContinue
-        & sc.exe delete $s.Name | Out-Null
-        if ($LASTEXITCODE -eq 0) { $Stats.Removed++ } else { $Stats.Failed++; Write-Warning "    Could not delete service $($s.Name)" } }
-    Invoke-Review 'Scheduled tasks' $S.Tasks { param($t) "$($t.TaskPath)$($t.TaskName)" } {
-        param($t) try { Unregister-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath -Confirm:$false -ErrorAction Stop; $Stats.Removed++ } catch { $Stats.Failed++; Write-Warning "    $($_.Exception.Message)" } }
-    Invoke-Review 'Firewall rules' $S.Firewall { param($r) "$($r.DisplayName)  [$($r.Name)]" } {
-        param($r) try { Remove-NetFirewallRule -Name $r.Name -ErrorAction Stop; $Stats.Removed++ } catch { $Stats.Failed++; Write-Warning "    $($_.Exception.Message)" } }
-    Invoke-Review 'Defender exclusions' $S.Defender { param($x) $x } {
-        param($x) Remove-MpPreference -ExclusionPath $x -ErrorAction SilentlyContinue; Remove-MpPreference -ExclusionProcess $x -ErrorAction SilentlyContinue; $Stats.Removed++ }
-    Invoke-Review 'Files and folders named after the game' $S.Names { param($p) if ([IO.Directory]::Exists($p)) { "$p   [folder + everything in it]" } else { $p } } { param($p) Remove-Tree $p }
-    Invoke-Review 'Recycle Bin items' $S.Bin { param($b) "Recycle Bin: $($b.Original)" } { param($b) Remove-Tree $b.R; Remove-Tree $b.I }
-    Invoke-Review 'Shortcuts that point to the game' $S.Lnk { param($h) $h.Path } { param($h) Remove-Tree $h.Path }
-    Invoke-Review 'Easy Anti-Cheat log folders for the game' $S.EacLogs { param($p) $p } { param($p) Remove-Tree $p }
-    Invoke-Review 'Log/config files that mention the game' $S.Text { param($h) "$($h.Path)`n        ...$($h.Snippet)..." } { param($h) Remove-Tree $h.Path } 'Read the snippet. These files can belong to other apps (Steam, NVIDIA, Discord). PICK is safest.'
+    Invoke-Review 'Running game processes' $Scan.Procs { param($p) "$($p.ProcessName) (PID $($p.Id)) $($p.Path)" } {
+        param($p) try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch { Write-Warning "    Could not stop $($p.ProcessName)" } } '' { param($p) "$($p.Path)\$($p.ProcessName).exe" }
+    Invoke-Review 'Services' $Scan.Services { param($svc) "$($svc.Name) - $($svc.DisplayName)" } {
+        param($svc) Stop-Service -Name $svc.Name -Force -ErrorAction SilentlyContinue
+        & sc.exe delete $svc.Name | Out-Null
+        if ($LASTEXITCODE -eq 0) { $Stats.Removed++ } else { $Stats.Failed++; Write-Warning "    Could not delete service $($svc.Name)" } } 'Not covered by UNDO (the restore point covers it).' { param($svc) "\$($svc.Name) $($svc.PathName)" }
+    Invoke-Review 'Scheduled tasks' $Scan.Tasks { param($t) "$($t.TaskPath)$($t.TaskName)" } {
+        param($t) try {
+            if ($Cfg.BackupId) {
+                $name = New-BackupName 't'; $dir = Get-SystemRunDir
+                [IO.File]::WriteAllText([IO.Path]::Combine($dir, $name), (Export-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath -ErrorAction Stop), [Text.Encoding]::Unicode)
+                Add-BackupRecord $dir @{ Type = 'task'; From = "$($t.TaskPath)$($t.TaskName)"; Item = $name }
+            }
+            Unregister-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath -Confirm:$false -ErrorAction Stop; $Stats.Removed++ } catch { $Stats.Failed++; Write-Warning "    $($_.Exception.Message)" } } '' { param($t) "$($t.TaskPath)$($t.TaskName) $(@($t.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments)" }) -join ' ')" }
+    Invoke-Review 'Firewall rules' $Scan.Firewall { param($r) "$($r.DisplayName)  [$($r.Name)]" } {
+        param($r) try { Remove-NetFirewallRule -Name $r.Name -ErrorAction Stop; $Stats.Removed++ } catch { $Stats.Failed++; Write-Warning "    $($_.Exception.Message)" } } 'Not covered by UNDO (the restore point covers it).' {
+        param($r) "\$($r.DisplayName) $(($r | Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue).Program)" }
+    Invoke-Review 'Defender exclusions' $Scan.Defender { param($x) $x } {
+        param($x) Remove-MpPreference -ExclusionPath $x -ErrorAction SilentlyContinue; Remove-MpPreference -ExclusionProcess $x -ErrorAction SilentlyContinue; $Stats.Removed++ } 'Not covered by UNDO.' { param($x) $x }
+    Invoke-Review 'Files and folders named after the game' $Scan.Names { param($h) if ([IO.Directory]::Exists($h.Path)) { "$($h.Path)   [folder + everything in it]" } else { $h.Path } } { param($h) Remove-Tree $h.Path }
+    Invoke-Review 'Recycle Bin items' $Scan.Bin { param($b) "Recycle Bin: $($b.Original)" } { param($b) Remove-Tree $b.R; Remove-Tree $b.I } '' { param($b) $b.Original }
+    Invoke-Review 'Shortcuts that point to the game' $Scan.Lnk { param($h) $h.Path } { param($h) Remove-Tree $h.Path }
+    Invoke-Review 'Easy Anti-Cheat log folders for the game' $Scan.EacLogs { param($p) $p } { param($p) Remove-Tree $p }
+    Invoke-Review 'Log/config files that mention the game' $Scan.Text { param($h) "$($h.Path)`n        ...$($h.Snippet)..." } { param($h) Remove-Tree $h.Path } 'Read the snippet. These files can belong to other apps (Steam, NVIDIA, Discord). PICK is safest.'
     $stopExplorer = { if (-not $Cfg.ExplorerStopped) { Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue; Start-Sleep 2; $Cfg.ExplorerStopped = $true } }   # Explorer rewrites history from memory
-    Invoke-Review 'Jump lists that mention the game' $S.Jump { param($h) $h.Path } { param($h) & $stopExplorer; Remove-Tree $h.Path } 'Each file is one app''s full recent-items list (e.g. Steam). Windows rebuilds it. Explorer restarts.'
-    Invoke-Review 'Prefetch entries for the game''s .exe files' $S.Prefetch { param($p) $p } { param($p) Remove-Tree $p } 'Matched by .exe name. START_PROTECTED_GAME is used by every Easy Anti-Cheat game.'
-    Invoke-Review 'Registry keys' $S.RegKeys { param($k) $k } { param($k) Remove-RegKey $k }
-    Invoke-Review 'Registry values' $S.RegValues { param($v) $v.Label } { param($v) Remove-RegValue $v }
-    Invoke-Review 'Explorer history lists that mention the game' $S.Mru { param($k) $k } { param($k) & $stopExplorer; Remove-RegKey $k } 'Whole list is cleared (recent files / folder views). Windows rebuilds it. Explorer restarts.'
+    Invoke-Review 'Jump lists that mention the game' $Scan.Jump { param($h) $h.Path } { param($h) & $stopExplorer; Remove-Tree $h.Path } 'Each file is one app''s full recent-items list (e.g. Steam). Windows rebuilds it. Explorer restarts.'
+    Invoke-Review 'Prefetch files and crash reports for the game''s .exe files' $Scan.ExeFiles { param($h) $h.Path } { param($h) Remove-Tree $h.Path }
+    Invoke-Review 'Registry keys' $Scan.RegKeys { param($k) $k.Key } { param($k) Remove-RegKey $k.Key }
+    Invoke-Review 'Registry values' $Scan.RegValues { param($v) $v.Label } { param($v) Remove-RegValue $v }
+    Invoke-Review 'Explorer history lists that mention the game' $Scan.Mru { param($k) $k } { param($k) & $stopExplorer; Remove-RegKey $k } 'Whole list is cleared (recent files / folder views). Windows rebuilds it. Explorer restarts.'
     if ($Cfg.ExplorerStopped) { Start-Process explorer.exe; $Cfg.ExplorerStopped = $false }
-    if ($S.Vdf.Count -and (Get-Process $steamProcs -ErrorAction SilentlyContinue)) {
+    if ($Scan.Vdf.Count -and (Get-Process $steamProcs -ErrorAction SilentlyContinue)) {
         Write-Warning 'Steam was reopened - skipping Steam config cleanup (it would overwrite the files). Close Steam and run again.'
-        $S.Vdf = @()
+        $Scan.Vdf = @()
     }
-    Invoke-Review 'Steam config entries (playtime, launch options, library list)' $S.Vdf { param($c) $c.Path } { param($c) Write-VdfCandidate $c } 'Only the ROB RUN entries are removed from each file. Steam must stay closed.'
+    Invoke-Review 'Steam config entries (playtime, launch options, library list)' $Scan.Vdf { param($c) $c.Path } { param($c) Write-VdfCandidate $c } 'Only the ROB RUN entries are removed from each file. Steam must stay closed.'
 
     Remove-EmptyDevParents $profiles
 
@@ -694,14 +1084,14 @@ try {
     $eacDirs = @("${env:ProgramFiles(x86)}\EasyAntiCheat_EOS", "${env:ProgramFiles(x86)}\EasyAntiCheat", "$env:ProgramFiles\EasyAntiCheat_EOS", "$env:ProgramFiles\EasyAntiCheat") |
                Where-Object { $_ -and [IO.Directory]::Exists($_) }
     if ($eacSvc.Count -or $eacDirs.Count) {
-        $others = @(foreach ($l in $S.SteamLibs) { Get-ChildItem -LiteralPath "$l\steamapps\common" -Directory -ErrorAction SilentlyContinue |
+        $others = @(foreach ($l in $Scan.SteamLibs) { Get-ChildItem -LiteralPath "$l\steamapps\common" -Directory -ErrorAction SilentlyContinue |
                     Where-Object { $_.Name -notmatch $Pattern -and (Test-Path -LiteralPath "$($_.FullName)\EasyAntiCheat") } | ForEach-Object { $_.Name } })
         Write-Host 'Easy Anti-Cheat (installed by ROB RUN) is still on this PC.' -ForegroundColor Yellow
         if ($others.Count) { Write-Host "  Other games here also use it: $($others -join ', '). They will reinstall it on next launch." -ForegroundColor Yellow }
         if (Confirm-Step 'Remove Easy Anti-Cheat service, files and logs?') {
-            foreach ($s in $eacSvc) {
-                Stop-Service -Name $s.Name -Force -ErrorAction SilentlyContinue
-                & sc.exe delete $s.Name | Out-Null
+            foreach ($svc in $eacSvc) {
+                Stop-Service -Name $svc.Name -Force -ErrorAction SilentlyContinue
+                & sc.exe delete $svc.Name | Out-Null
                 if ($LASTEXITCODE -eq 0) { $Stats.Removed++ } else { $Stats.Failed++ }
             }
             foreach ($d in $eacDirs) { Remove-Tree $d }
@@ -709,7 +1099,7 @@ try {
         }
     }
 
-    $caches = @(foreach ($s in $S.SteamRoots) { "$s\appcache", "$s\logs", "$s\depotcache", "$s\dumps", "$s\config\htmlcache" }) +
+    $caches = @(foreach ($sr in $Scan.SteamRoots) { "$sr\appcache", "$sr\logs", "$sr\depotcache", "$sr\dumps", "$sr\config\htmlcache" }) +
               @($profiles | ForEach-Object { "$($_.Path)\AppData\Local\Steam\htmlcache" }) | Where-Object { [IO.Directory]::Exists($_) }
     if ($caches.Count -and (Confirm-Step 'Clear Steam caches and logs (app info, store/web cache, download logs)? Steam rebuilds them.')) {
         foreach ($c in $caches) { foreach ($e in [IO.Directory]::GetFileSystemEntries($c)) { Remove-Tree $e } }
@@ -754,8 +1144,28 @@ try {
         }
     }
 
+    # ---------------- Finish: drop the backup, or keep it ----------------
+    $roots = @(Get-BackupRoots)
+    if ($roots.Count) {
+        Write-Host ''
+        Write-Host "=== Safety backup: $($roots -join ', ') ===" -ForegroundColor Cyan
+        Write-Host 'The deleted items are still in there. The PC is not trace-free until the backup is deleted.' -ForegroundColor Yellow
+        if ((Read-Host 'DELETE-BACKUP = delete it for good, no undo after this | Enter = keep it (run this again later for UNDO or DELETE-BACKUP)') -eq 'DELETE-BACKUP') {
+            $count = $Stats.Removed; Clear-Backup $roots; $Stats.Removed = $count
+            $Cfg.BackupId = $null
+            foreach ($x in $Cfg.Pending) { Remove-TreeCore $x }
+            $Cfg.Pending.Clear()
+            $roots = @(Get-BackupRoots)
+        }
+    }
+    if ($Cfg.Pending.Count) {
+        Write-Host "$($Cfg.Pending.Count) item(s) were in use and are still there. Restart, then run this again:" -ForegroundColor Yellow
+        foreach ($x in $Cfg.Pending) { Write-Host "  $x" }
+    }
+
     $shadows = @(Get-CimInstance Win32_ShadowCopy -ErrorAction SilentlyContinue)
-    if ($shadows.Count) {
+    if ($roots.Count) { Write-Host 'Restore points and the free-space wipe are skipped while the backup exists.' -ForegroundColor Yellow }
+    elseif ($shadows.Count) {
         Write-Host "$($shadows.Count) restore point(s)/shadow copies can hold old copies of game files." -ForegroundColor Yellow
         if (Confirm-Step 'Delete ALL restore points? You can no longer roll Windows back to them.' 'DELETE-RESTORE-POINTS') {
             & vssadmin.exe delete shadows /all /quiet | Out-Null
@@ -763,21 +1173,21 @@ try {
         }
     }
 
-    if ($Stats.OnReboot -eq 0 -and (Confirm-Step 'Wipe free space on all drives so deleted files cannot be recovered? Takes HOURS.')) {
-        foreach ($d in $S.Drives) { Write-Host "  Wiping free space on $d ..."; & cipher.exe "/w:$d" }
+    if (-not $roots.Count -and $Stats.OnReboot -eq 0 -and (Confirm-Step 'Wipe free space on all drives so deleted files cannot be recovered? Takes HOURS.')) {
+        foreach ($d in $Scan.Drives) { Write-Host "  Wiping free space on $d ..."; & cipher.exe "/w:$d" }
     } elseif ($Stats.OnReboot -gt 0) {
         Write-Host 'Free-space wipe skipped: some files delete at reboot. Reboot, run again, then choose the wipe.' -ForegroundColor Yellow
     }
 
     # ---------------- Verify ----------------
     if (Confirm-Step 'Run a verification scan now (same full scan, no deleting)?') {
-        $V = Invoke-FullScan $profiles -Quiet
-        $left = Get-TraceCount $V
-        if ($left -eq 0) { Write-Host 'VERIFIED: no traces found.' -ForegroundColor Green }
+        $Check = Invoke-FullScan $profiles -Quiet
+        $left = Get-TraceCount $Check
+        if ($left -eq 0) { Write-Host $(if ($roots.Count) { 'VERIFIED: no traces outside the safety backup.' } else { 'VERIFIED: no traces found.' }) -ForegroundColor Green }
         else {
             Write-Host "$left item(s) still found:" -ForegroundColor Yellow
-            foreach ($k in 'Names', 'Lnk', 'Jump', 'Bin', 'Text', 'Prefetch', 'EacLogs', 'Procs', 'Services', 'Tasks', 'Firewall', 'Defender', 'RegKeys', 'RegValues', 'Mru', 'Vdf') {
-                if (@($V[$k]).Count) { Write-Host ("  {0,-10} {1}" -f $k, @($V[$k]).Count) }
+            foreach ($k in $TraceKinds) {
+                if (@($Check[$k]).Count) { Write-Host ("  {0,-10} {1}" -f $k, @($Check[$k]).Count) }
             }
             Write-Host '  Items you skipped, locked items (reboot) or shared files will show here.'
         }
