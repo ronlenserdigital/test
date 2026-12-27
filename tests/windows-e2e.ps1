@@ -3,7 +3,7 @@ if (-not $env:GITHUB_ACTIONS) { throw 'Only for the GitHub test machine: this pl
 $ErrorActionPreference = 'Stop'
 $script = Join-Path (Split-Path $PSScriptRoot) 'GameCleanup.ps1'
 "PowerShell $($PSVersionTable.PSVersion), Windows $([Environment]::OSVersion.Version)"
-$fails = New-Object System.Collections.Generic.List[string]; $okCount = 0
+$fails = New-Object System.Collections.Generic.List[string]; $global:okCount = 0
 function Check([string]$What, [bool]$Good) { if ($Good) { $global:okCount++; "  ok    $What" } else { $fails.Add($What); "  FAIL  $What" } }
 function Put([string]$Path, $Text = 'x') { [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Path)); if ($Text -is [byte[]]) { [IO.File]::WriteAllBytes($Path, $Text) } else { [IO.File]::WriteAllText($Path, $Text) } }
 
@@ -145,5 +145,5 @@ Check 'final: scan says 0 traces' ($t3 -match 'VERIFIED: no traces found')
 Check 'final: free-space wipe is offered with drives (old $S/$s bug)' ($t3 -match '\? Wipe free space')
 Check 'final: unrelated things survive' ((Test-Path "$kid\Documents\taxes.txt") -and (Test-Path R:\Victim\precious.txt) -and (Test-Path R:\Steam\steamapps\common\OtherGame\other.exe) -and (Test-Path "$un\OtherTool"))
 
-"`n$okCount passed, $($fails.Count) failed"
+"`n$global:okCount passed, $($fails.Count) failed"
 if ($fails.Count) { $fails | ForEach-Object { "FAILED: $_" }; exit 1 }

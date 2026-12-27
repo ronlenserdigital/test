@@ -51,7 +51,7 @@ function ConvertTo-Rot13([string]$s) {
 
 $extra      = @($ExtraNames | Where-Object { $_ })
 $idAlt      = (@($AppIds | ForEach-Object { [regex]::Escape($_) }) -join '|')
-$Pattern    = '(?i)rob[ ._-]*run|(?<!\d)(?:' + $idAlt + ')(?!\d)' + (-join @($extra | ForEach-Object { '|' + [regex]::Escape($_) }))
+$Pattern    = '(?i)(?:(?<![a-z])|(?<=kefir)|(?<=steam))rob[ ._-]*run|(?<!\d)(?:' + $idAlt + ')(?!\d)' + (-join @($extra | ForEach-Object { '|' + [regex]::Escape($_) }))
 $RotPattern = '(?i)ebo[ ._-]*eha' + (-join @($extra | ForEach-Object { '|' + [regex]::Escape((ConvertTo-Rot13 $_)) }))   # UserAssist is ROT13
 $TextExt    = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
 foreach ($x in '.log', '.txt', '.json', '.ini', '.cfg', '.xml', '.csv', '.yaml', '.yml') { [void]$TextExt.Add($x) }
@@ -1039,7 +1039,7 @@ try {
         if ($a -eq 'UNDO') {
             $u = Restore-Backup $old
             Write-Host "Put back: $($u.Restored)   Could not put back: $($u.Failed)" -ForegroundColor Cyan
-            Write-Host 'Services, firewall rules and Defender exclusions are not in this backup. Use the Windows restore point "Before Game Cleanup" for those.'
+            Write-Host 'Services, firewall rules and Defender exclusions are not in this backup. If there is a Windows restore point called "Before Game Cleanup", it covers services and firewall rules.'
             Stop-Pause; return
         }
         if ($a -eq 'DELETE-BACKUP') { Clear-Backup $old; Write-Host 'Backup deleted.' -ForegroundColor Green }
@@ -1057,6 +1057,7 @@ try {
         foreach ($x in $Scan.Kept) { Write-Host "  $x" -ForegroundColor DarkGray }
     }
 
+    $point = $null
     if (Get-TraceCount $Scan) {
         Write-Host ''
         Write-Host 'Safety backup: deleted items are kept until you say so, and everything can be undone.' -ForegroundColor Cyan
@@ -1072,12 +1073,13 @@ try {
     Write-Host ''
     Write-Host 'Review each list. Skip anything that is not ROB RUN.' -ForegroundColor Yellow
 
+    $noUndo = if ($point) { 'UNDO cannot restore these; the Windows restore point can.' } else { 'These cannot be undone.' }
     Invoke-Review 'Running game processes' $Scan.Procs { param($p) "$($p.ProcessName) (PID $($p.Id)) $($p.Path)" } {
         param($p) try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch { Write-Warning "    Could not stop $($p.ProcessName)" } } '' { param($p) "$($p.Path)\$($p.ProcessName).exe" }
     Invoke-Review 'Services' $Scan.Services { param($svc) "$($svc.Name) - $($svc.DisplayName)" } {
         param($svc) Stop-Service -Name $svc.Name -Force -ErrorAction SilentlyContinue
         & sc.exe delete $svc.Name | Out-Null
-        if ($LASTEXITCODE -eq 0) { $Stats.Removed++ } else { $Stats.Failed++; Write-Warning "    Could not delete service $($svc.Name)" } } 'Not covered by UNDO (the restore point covers it).' { param($svc) "\$($svc.Name) $($svc.PathName)" }
+        if ($LASTEXITCODE -eq 0) { $Stats.Removed++ } else { $Stats.Failed++; Write-Warning "    Could not delete service $($svc.Name)" } } $noUndo { param($svc) "\$($svc.Name) $($svc.PathName)" }
     Invoke-Review 'Scheduled tasks' $Scan.Tasks { param($t) "$($t.TaskPath)$($t.TaskName)" } {
         param($t) try {
             if ($Cfg.BackupId) {
@@ -1087,7 +1089,7 @@ try {
             }
             Unregister-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath -Confirm:$false -ErrorAction Stop; $Stats.Removed++ } catch { $Stats.Failed++; Write-Warning "    $($_.Exception.Message)" } } '' { param($t) "$($t.TaskPath)$($t.TaskName) $(@($t.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments)" }) -join ' ')" }
     Invoke-Review 'Firewall rules' $Scan.Firewall { param($r) "$($r.DisplayName)  [$($r.Name)]" } {
-        param($r) try { Remove-NetFirewallRule -Name $r.Name -ErrorAction Stop; $Stats.Removed++ } catch { $Stats.Failed++; Write-Warning "    $($_.Exception.Message)" } } 'Not covered by UNDO (the restore point covers it).' {
+        param($r) try { Remove-NetFirewallRule -Name $r.Name -ErrorAction Stop; $Stats.Removed++ } catch { $Stats.Failed++; Write-Warning "    $($_.Exception.Message)" } } $noUndo {
         param($r) "\$($r.DisplayName) $(($r | Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue).Program)" }
     Invoke-Review 'Defender exclusions' $Scan.Defender { param($x) $x } {
         param($x) Remove-MpPreference -ExclusionPath $x -ErrorAction SilentlyContinue; Remove-MpPreference -ExclusionProcess $x -ErrorAction SilentlyContinue; $Stats.Removed++ } 'Not covered by UNDO.' { param($x) $x }
@@ -1180,6 +1182,11 @@ try {
     }
 
     # ---------------- Finish: drop the backup, or keep it ----------------
+    if ($Cfg.BackupId -and $Cfg.BackupN -eq 0) {                              # nothing was deleted: leave no empty backup behind
+        Clear-Backup @($run)
+        foreach ($x in @(Get-BackupRoots)) { if (@([IO.Directory]::GetFileSystemEntries($x)).Count -eq 0) { Remove-TreeCore $x } }
+        $Cfg.BackupId = $null; $Stats.Removed = 0
+    }
     $roots = @(Get-BackupRoots)
     if ($roots.Count) {
         Write-Host ''

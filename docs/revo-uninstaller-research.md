@@ -73,7 +73,7 @@ Below 0 = bad, 0-1 = questionable, 2-4 = good, 5+ = very good. Names of 4 letter
 files, Easy Anti-Cheat, Explorer history, built-in verification scan. It matches by name and never by "same folder as", so it avoids
 Revo's Steam problem.
 
-**Problems found in ours** (first two reproduced with a test):
+**Problems found in ours.** All six are fixed as of 27 Dec 2026 and tested on Windows (`tests/`):
 
 | # | Problem | Fix |
 |---|---|---|

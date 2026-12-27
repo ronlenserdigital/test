@@ -74,11 +74,12 @@ Describe 'Matching pattern' {
     It 'matches <s>' -ForEach @(
         @{ s = 'ROB RUN' }, @{ s = 'RobRun.exe' }, @{ s = 'rob_run' }, @{ s = 'Rob-Run' }, @{ s = 'rob.run' },
         @{ s = 'appmanifest_4262460.acf' }, @{ s = '4262460_header.jpg' }, @{ s = 'UserGameStats_123_4262460.bin' },
-        @{ s = 'steam://rungameid/4262460' }, @{ s = 'appmanifest_4917110.acf' }, @{ s = 'ROB  RUN' }
+        @{ s = 'steam://rungameid/4262460' }, @{ s = 'appmanifest_4917110.acf' }, @{ s = 'ROB  RUN' }, @{ s = 'KefirRobRun' }, @{ s = 'x_robrun' }
     ) { $s -match $Pattern | Should -BeTrue }
     It 'does not match <s>' -ForEach @(
         @{ s = 'Roblox' }, @{ s = 'RobloxPlayerBeta runtime' }, @{ s = '14262460' }, @{ s = '42624601' },
-        @{ s = 'rob runner' -replace 'rob runner', 'robert run' }, @{ s = 'Steam App 426246' }, @{ s = 'Kefir' }
+        @{ s = 'rob runner' -replace 'rob runner', 'robert run' }, @{ s = 'Steam App 426246' }, @{ s = 'Kefir' },
+        @{ s = 'director_frob_runme.py' }, @{ s = 'probrunner.txt' }
     ) { $s -match $Pattern | Should -BeFalse }
     It 'ROT13 pattern finds UserAssist-encoded game paths' {
         (ConvertTo-Rot13 'C:\Games\ROB RUN\RobRun.exe') -match $RotPattern | Should -BeTrue

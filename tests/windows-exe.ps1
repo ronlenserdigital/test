@@ -17,6 +17,8 @@ if ($p.ExitCode -ne 0) { $bad += "exit code $($p.ExitCode)" }
 if ($out -notmatch '=== Done ===') { $bad += 'did not finish' }
 if ($out -notmatch 'LocalLow\\Kefir\\ROB RUN') { $bad += 'did not find the planted folder' }
 if ($out -notmatch 'Deleted: 0 ') { $bad += 'deleted something' }
+if ($out -match 'frob_run') { $bad += 'false match: frob_runme' }
+if (Test-Path C:\GameCleanupBackup) { $bad += 'left an empty backup folder' }
 if ($err.Result.Trim()) { $bad += 'wrote errors' }
 if (-not (Test-Path "$dir\Player.log")) { $bad += 'planted file is gone' }
 if (-not (Test-Path "$root\GameCleanup.exe")) { $bad += 'exe is gone' }
